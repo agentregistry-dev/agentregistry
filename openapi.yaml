@@ -19,9 +19,34 @@ components:
       - apiVersion
       - kind
       type: object
+    AgentEndpoint:
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+        port:
+          format: int32
+          minimum: 0
+          type: integer
+        protocol:
+          enum:
+          - A2A
+          - HTTP
+          - OpenAIResponses
+          - AGUI
+          type: string
+      required:
+      - protocol
+      type: object
     AgentSource:
       additionalProperties: false
       properties:
+        endpoints:
+          items:
+            $ref: '#/components/schemas/AgentEndpoint'
+          type:
+          - array
+          - "null"
         image:
           type: string
         protocol:
@@ -173,6 +198,22 @@ components:
       - apiVersion
       - kind
       type: object
+    DeploymentEndpoint:
+      additionalProperties: false
+      properties:
+        protocol:
+          enum:
+          - A2A
+          - HTTP
+          - OpenAIResponses
+          - AGUI
+          type: string
+        url:
+          type: string
+      required:
+      - protocol
+      - url
+      type: object
     DeploymentHarness:
       additionalProperties: false
       properties:
@@ -198,6 +239,12 @@ components:
       properties:
         endpoint:
           type: string
+        endpoints:
+          items:
+            $ref: '#/components/schemas/DeploymentEndpoint'
+          type:
+          - array
+          - "null"
         id:
           type: string
         name:

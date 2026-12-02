@@ -451,6 +451,67 @@ func TestBuildBYOAgentRejectsHTTPProtocol(t *testing.T) {
 	assert.ErrorIs(t, err, errUnsupported)
 }
 
+func TestBuildBYOAgentEndpoints(t *testing.T) {
+	a2a := v1alpha1.AgentProtocolA2A
+	tests := []struct {
+		name      string
+		protocol  *v1alpha1.AgentProtocol
+		endpoints []v1alpha1.AgentEndpoint
+		wantErr   bool
+	}{
+		{
+			name:     "A2A primary with additional AG-UI endpoint",
+			protocol: &a2a,
+			endpoints: []v1alpha1.AgentEndpoint{
+				{Protocol: v1alpha1.AgentProtocolA2A},
+				{Protocol: v1alpha1.AgentProtocolAGUI, Path: "/agui"},
+			},
+		},
+		{
+			name: "first endpoint is A2A",
+			endpoints: []v1alpha1.AgentEndpoint{
+				{Protocol: v1alpha1.AgentProtocolA2A},
+				{Protocol: v1alpha1.AgentProtocolAGUI},
+			},
+		},
+		{
+			name: "A2A on a custom port",
+			endpoints: []v1alpha1.AgentEndpoint{
+				{Protocol: v1alpha1.AgentProtocolA2A, Port: 9000},
+				{Protocol: v1alpha1.AgentProtocolAGUI},
+			},
+			wantErr: true,
+		},
+		{
+			name: "A2A on a custom path",
+			endpoints: []v1alpha1.AgentEndpoint{
+				{Protocol: v1alpha1.AgentProtocolA2A, Path: "/a2a"},
+			},
+			wantErr: true,
+		},
+		{
+			name:      "AG-UI only",
+			endpoints: []v1alpha1.AgentEndpoint{{Protocol: v1alpha1.AgentProtocolAGUI}},
+			wantErr:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := byoApplyInput()
+			source := in.Target.(*v1alpha1.Agent).Spec.Source
+			source.Protocol = tt.protocol
+			source.Endpoints = tt.endpoints
+
+			_, err := buildTestBYOAgent(context.Background(), in, runtimeConfig{})
+			if tt.wantErr {
+				assert.ErrorIs(t, err, errUnsupported)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
 func TestBuildBYOAgentRejectsHarness(t *testing.T) {
 	in := byoApplyInput()
 	in.Deployment.Spec.Harness = &v1alpha1.DeploymentHarness{Type: "claude-code"}
