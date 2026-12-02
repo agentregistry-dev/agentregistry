@@ -7,10 +7,8 @@ spec:
     image: ghcr.io/acme/summarizer:v1.0.0
     # protocol: A2A               # optional: primary protocol (default A2A)
     # endpoints:                  # optional: every protocol the image serves
-    #   - protocol: A2A
-    #     port: 8080
+    #   - protocol: A2A           # served on the default port at "/"
     #   - protocol: AGUI          # AG-UI endpoint for user-facing frontends
-    #     port: 8080
     #     path: /agui
     # repository:                 # optional: link to source code
     #   url: https://github.com/acme/summarizer

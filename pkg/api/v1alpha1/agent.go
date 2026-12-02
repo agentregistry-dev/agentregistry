@@ -1,5 +1,7 @@
 package v1alpha1
 
+import "slices"
+
 // Agent is the typed envelope for kind=Agent resources.
 type Agent struct {
 	TypeMeta `json:",inline" yaml:",inline"`
@@ -89,7 +91,7 @@ type AgentEndpoint struct {
 	Protocol AgentProtocol `json:"protocol" yaml:"protocol" enum:"A2A,HTTP,OpenAIResponses,AGUI"`
 	// Port is the container listen port (1-65535). Omitted means the
 	// runtime's default agent port.
-	Port uint16 `json:"port,omitempty" yaml:"port,omitempty"`
+	Port uint16 `json:"port,omitempty" yaml:"port,omitempty" minimum:"1" maximum:"65535"`
 	// Path is the HTTP path of the endpoint, e.g. "/agui". Omitted means "/".
 	Path string `json:"path,omitempty" yaml:"path,omitempty"`
 }
@@ -111,23 +113,15 @@ func (s *AgentSource) PrimaryProtocol() AgentProtocol {
 
 // EffectiveEndpoints returns the endpoints the agent serves. Agents that
 // predate Endpoints yield a single endpoint for their primary protocol, so
-// callers can treat every Agent uniformly.
+// callers can treat every Agent uniformly. The result is a copy: callers
+// may modify it without changing the spec.
 func (s *AgentSource) EffectiveEndpoints() []AgentEndpoint {
 	if s != nil && len(s.Endpoints) > 0 {
-		return s.Endpoints
+		return slices.Clone(s.Endpoints)
 	}
 	return []AgentEndpoint{{Protocol: s.PrimaryProtocol()}}
 }
 
-// HasProtocol reports whether the agent serves the given protocol.
-func (s *AgentSource) HasProtocol(protocol AgentProtocol) bool {
-	for _, endpoint := range s.EffectiveEndpoints() {
-		if endpoint.Protocol == protocol {
-			return true
-		}
-	}
-	return false
-}
 
 // AgentProtocol is the application protocol exposed by an Agent source.
 type AgentProtocol string

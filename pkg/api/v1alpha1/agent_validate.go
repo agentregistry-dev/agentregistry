@@ -3,6 +3,7 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"k8s.io/utils/ptr"
@@ -69,12 +70,32 @@ func validateAgentProtocol(protocol AgentProtocol) error {
 	}
 }
 
+// validateEndpointPath checks that path is a plain absolute URL path, with no
+// host, query, fragment or characters that would need escaping.
+func validateEndpointPath(path string) error {
+	u, err := url.Parse(path)
+	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.EscapedPath() != path {
+		return fmt.Errorf("%w: must be an absolute URL path such as \"/agui\", got %q", ErrInvalidFormat, path)
+	}
+	return nil
+}
+
+// endpointRoute identifies where an endpoint is served. Port 0 stands for
+// the runtime's default port and an empty path for "/".
+type endpointRoute struct {
+	port uint16
+	path string
+}
+
 // validateAgentEndpoints checks spec.source.endpoints: each protocol is
-// supported and declared once, paths are absolute, and spec.source.protocol,
-// when also set, names one of the declared endpoints.
+// supported and declared once, paths are plain absolute paths, no two
+// endpoints share the same port and path, and spec.source.protocol, when
+// also set, names one of the declared endpoints.
 func validateAgentEndpoints(src *AgentSource) FieldErrors {
 	var errs FieldErrors
 	seen := make(map[AgentProtocol]bool, len(src.Endpoints))
+	routes := make(map[endpointRoute]AgentProtocol, len(src.Endpoints))
 	for i, endpoint := range src.Endpoints {
 		path := fmt.Sprintf("spec.source.endpoints[%d]", i)
 		if endpoint.Protocol == "" {
@@ -85,8 +106,20 @@ func validateAgentEndpoints(src *AgentSource) FieldErrors {
 			errs.Append(path+".protocol", fmt.Errorf("%w: protocol %q is declared more than once", ErrInvalidFormat, endpoint.Protocol))
 		}
 		seen[endpoint.Protocol] = true
-		if endpoint.Path != "" && !strings.HasPrefix(endpoint.Path, "/") {
-			errs.Append(path+".path", fmt.Errorf("%w: must start with \"/\", got %q", ErrInvalidFormat, endpoint.Path))
+		if endpoint.Path != "" {
+			if err := validateEndpointPath(endpoint.Path); err != nil {
+				errs.Append(path+".path", err)
+				continue
+			}
+		}
+		route := endpointRoute{port: endpoint.Port, path: endpoint.Path}
+		if route.path == "" {
+			route.path = "/"
+		}
+		if other, ok := routes[route]; ok {
+			errs.Append(path+".path", fmt.Errorf("%w: port and path are already used by the %q endpoint", ErrInvalidFormat, other))
+		} else {
+			routes[route] = endpoint.Protocol
 		}
 	}
 	if src.Protocol != nil && len(src.Endpoints) > 0 && validateAgentProtocol(*src.Protocol) == nil && !seen[*src.Protocol] {

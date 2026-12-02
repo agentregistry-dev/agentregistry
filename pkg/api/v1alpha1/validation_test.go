@@ -206,6 +206,46 @@ func TestAgentValidate_Endpoints(t *testing.T) {
 			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "agui"}},
 			wantField: "spec.source.endpoints[0].path",
 		},
+		{
+			name:      "path with query",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "/agui?token=x"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "path with fragment",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "/agui#x"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "path with whitespace",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "/ agui"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "path with host",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "//evil.example/agui"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "same default route",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolA2A}, {Protocol: AgentProtocolAGUI}},
+			wantField: "spec.source.endpoints[1].path",
+		},
+		{
+			name: "same explicit route",
+			endpoints: []AgentEndpoint{
+				{Protocol: AgentProtocolA2A, Port: 8080, Path: "/"},
+				{Protocol: AgentProtocolAGUI, Port: 8080},
+			},
+			wantField: "spec.source.endpoints[1].path",
+		},
+		{
+			name: "same path on different ports",
+			endpoints: []AgentEndpoint{
+				{Protocol: AgentProtocolA2A, Port: 8080},
+				{Protocol: AgentProtocolAGUI, Port: 9000},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -301,12 +341,12 @@ func TestAgentSource_EffectiveEndpoints(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.wantPrimary, tt.source.PrimaryProtocol())
 			require.Equal(t, tt.want, tt.source.EffectiveEndpoints())
-			for _, endpoint := range tt.want {
-				require.True(t, tt.source.HasProtocol(endpoint.Protocol))
-			}
 		})
 	}
-	require.False(t, (&AgentSource{Protocol: &a2a}).HasProtocol(AgentProtocolAGUI))
+
+	source := &AgentSource{Endpoints: []AgentEndpoint{{Protocol: AgentProtocolA2A}}}
+	source.EffectiveEndpoints()[0].Path = "/changed"
+	require.Empty(t, source.Endpoints[0].Path, "EffectiveEndpoints must return a copy")
 }
 
 func TestAgentValidate_AccumulatesErrors(t *testing.T) {

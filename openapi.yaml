@@ -26,7 +26,8 @@ components:
           type: string
         port:
           format: int32
-          minimum: 0
+          maximum: 65535
+          minimum: 1
           type: integer
         protocol:
           enum:

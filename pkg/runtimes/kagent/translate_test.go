@@ -471,8 +471,16 @@ func TestBuildBYOAgentEndpoints(t *testing.T) {
 			name: "first endpoint is A2A",
 			endpoints: []v1alpha1.AgentEndpoint{
 				{Protocol: v1alpha1.AgentProtocolA2A},
-				{Protocol: v1alpha1.AgentProtocolAGUI},
+				{Protocol: v1alpha1.AgentProtocolAGUI, Path: "/agui"},
 			},
+		},
+		{
+			name: "AG-UI on a custom port",
+			endpoints: []v1alpha1.AgentEndpoint{
+				{Protocol: v1alpha1.AgentProtocolA2A},
+				{Protocol: v1alpha1.AgentProtocolAGUI, Port: 9000, Path: "/agui"},
+			},
+			wantErr: true,
 		},
 		{
 			name: "A2A on a custom port",
