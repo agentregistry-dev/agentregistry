@@ -69,10 +69,10 @@ func validateAgentSpec(s *AgentSpec) FieldErrors {
 		if s.Source.Protocol != nil {
 			protocol := ptr.Deref(s.Source.Protocol, AgentProtocol(""))
 			switch protocol {
-			case AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses:
+			case AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses, AgentProtocolAGUI:
 			default:
-				errs.Append("spec.source.protocol", fmt.Errorf("%w: must be %q, %q, or %q, got %q", ErrInvalidFormat,
-					AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses, protocol))
+				errs.Append("spec.source.protocol", fmt.Errorf("%w: must be %q, %q, %q, or %q, got %q", ErrInvalidFormat,
+					AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses, AgentProtocolAGUI, protocol))
 			}
 		}
 	}

@@ -67,8 +67,10 @@ type AgentSource struct {
 	Image string `json:"image,omitempty" yaml:"image,omitempty"`
 
 	// Protocol is the application protocol spoken by the image. When omitted,
-	// A2A is inferred as the default.
-	Protocol *AgentProtocol `json:"protocol,omitempty" yaml:"protocol,omitempty" enum:"A2A,HTTP,OpenAIResponses"`
+	// A2A is inferred as the default. AGUI declares an AG-UI
+	// (Agent-User Interaction protocol, https://docs.ag-ui.com) endpoint that
+	// streams agent events to user-facing frontends.
+	Protocol *AgentProtocol `json:"protocol,omitempty" yaml:"protocol,omitempty" enum:"A2A,HTTP,OpenAIResponses,AGUI"`
 }
 
 // AgentProtocol is the application protocol exposed by an Agent source.
@@ -78,4 +80,5 @@ const (
 	AgentProtocolA2A             AgentProtocol = "A2A"
 	AgentProtocolHTTP            AgentProtocol = "HTTP"
 	AgentProtocolOpenAIResponses AgentProtocol = "OpenAIResponses"
+	AgentProtocolAGUI            AgentProtocol = "AGUI"
 )
