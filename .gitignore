@@ -44,6 +44,8 @@ internal/registry/api/ui/dist/
 .DS_Store
 Thumbs.db
 
+.env
+.env.local
+.env.staging
+.env.production
 
-config.bat
-node_modules
