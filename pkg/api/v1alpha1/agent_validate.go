@@ -3,6 +3,8 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"k8s.io/utils/ptr"
 )
@@ -57,6 +59,75 @@ func resolveResourceRefs(ctx context.Context, resolver ResolverFunc, ns, path st
 	return errs
 }
 
+// validateAgentProtocol checks that protocol is one of the supported values.
+func validateAgentProtocol(protocol AgentProtocol) error {
+	switch protocol {
+	case AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses, AgentProtocolAGUI:
+		return nil
+	default:
+		return fmt.Errorf("%w: must be %q, %q, %q, or %q, got %q", ErrInvalidFormat,
+			AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses, AgentProtocolAGUI, protocol)
+	}
+}
+
+// validateEndpointPath checks that path is a plain absolute URL path, with no
+// host, query, fragment or characters that would need escaping.
+func validateEndpointPath(path string) error {
+	u, err := url.Parse(path)
+	if err != nil || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.EscapedPath() != path {
+		return fmt.Errorf("%w: must be an absolute URL path such as \"/agui\", got %q", ErrInvalidFormat, path)
+	}
+	return nil
+}
+
+// endpointRoute identifies where an endpoint is served. Port 0 stands for
+// the runtime's default port and an empty path for "/".
+type endpointRoute struct {
+	port uint16
+	path string
+}
+
+// validateAgentEndpoints checks spec.source.endpoints: each protocol is
+// supported and declared once, paths are plain absolute paths, no two
+// endpoints share the same port and path, and spec.source.protocol, when
+// also set, names one of the declared endpoints.
+func validateAgentEndpoints(src *AgentSource) FieldErrors {
+	var errs FieldErrors
+	seen := make(map[AgentProtocol]bool, len(src.Endpoints))
+	routes := make(map[endpointRoute]AgentProtocol, len(src.Endpoints))
+	for i, endpoint := range src.Endpoints {
+		path := fmt.Sprintf("spec.source.endpoints[%d]", i)
+		if endpoint.Protocol == "" {
+			errs.Append(path+".protocol", fmt.Errorf("%w", ErrRequiredField))
+		} else if err := validateAgentProtocol(endpoint.Protocol); err != nil {
+			errs.Append(path+".protocol", err)
+		} else if seen[endpoint.Protocol] {
+			errs.Append(path+".protocol", fmt.Errorf("%w: protocol %q is declared more than once", ErrInvalidFormat, endpoint.Protocol))
+		}
+		seen[endpoint.Protocol] = true
+		if endpoint.Path != "" {
+			if err := validateEndpointPath(endpoint.Path); err != nil {
+				errs.Append(path+".path", err)
+				continue
+			}
+		}
+		route := endpointRoute{port: endpoint.Port, path: endpoint.Path}
+		if route.path == "" {
+			route.path = "/"
+		}
+		if other, ok := routes[route]; ok {
+			errs.Append(path+".path", fmt.Errorf("%w: port and path are already used by the %q endpoint", ErrInvalidFormat, other))
+		} else {
+			routes[route] = endpoint.Protocol
+		}
+	}
+	if src.Protocol != nil && len(src.Endpoints) > 0 && validateAgentProtocol(*src.Protocol) == nil && !seen[*src.Protocol] {
+		errs.Append("spec.source.protocol", fmt.Errorf("%w: %q must be one of the protocols declared in spec.source.endpoints", ErrInvalidFormat, *src.Protocol))
+	}
+	return errs
+}
+
 // validateAgentSpec runs structural checks on AgentSpec. Called by
 // Agent.Validate; exported-indirectly so tests can target the spec
 // directly when the envelope isn't in hand.
@@ -67,13 +138,14 @@ func validateAgentSpec(s *AgentSpec) FieldErrors {
 	errs.Append("spec.iconUrl", validateIconURL(s.IconURL))
 	if s.Source != nil {
 		if s.Source.Protocol != nil {
-			protocol := ptr.Deref(s.Source.Protocol, AgentProtocol(""))
-			switch protocol {
-			case AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses:
-			default:
-				errs.Append("spec.source.protocol", fmt.Errorf("%w: must be %q, %q, or %q, got %q", ErrInvalidFormat,
-					AgentProtocolA2A, AgentProtocolHTTP, AgentProtocolOpenAIResponses, protocol))
-			}
+			errs.Append("spec.source.protocol", validateAgentProtocol(ptr.Deref(s.Source.Protocol, AgentProtocol(""))))
+		}
+		errs = append(errs, validateAgentEndpoints(s.Source)...)
+		// Default the primary protocol IN PLACE from the first endpoint so
+		// clients that only read spec.source.protocol see the real primary
+		// protocol instead of inferring A2A from an omitted field.
+		if s.Source.Protocol == nil && len(s.Source.Endpoints) > 0 && s.Source.Endpoints[0].Protocol != "" {
+			s.Source.Protocol = ptr.To(s.Source.Endpoints[0].Protocol)
 		}
 	}
 

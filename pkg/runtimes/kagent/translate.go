@@ -120,8 +120,20 @@ func buildBYOAgent(
 	if agent.Spec.Source == nil || agent.Spec.Source.Image == "" {
 		return nil, fmt.Errorf("%w: kagent agent requires spec.source.image", errUnsupported)
 	}
-	if agent.Spec.Source.Protocol != nil && *agent.Spec.Source.Protocol != v1alpha1.AgentProtocolA2A {
-		return nil, fmt.Errorf("%w: kagent BYO agents require protocol %q", errUnsupported, v1alpha1.AgentProtocolA2A)
+	// kagent invokes BYO agents over A2A only and exposes a single port.
+	// Additional endpoints declared in spec.source.endpoints (e.g. AG-UI) are
+	// served by the container on that same port, under their own path; an
+	// endpoint on another port would never be reachable, so it is rejected.
+	if agent.Spec.Source.PrimaryProtocol() != v1alpha1.AgentProtocolA2A {
+		return nil, fmt.Errorf("%w: kagent BYO agents require primary protocol %q", errUnsupported, v1alpha1.AgentProtocolA2A)
+	}
+	for _, endpoint := range agent.Spec.Source.EffectiveEndpoints() {
+		if endpoint.Protocol == v1alpha1.AgentProtocolA2A && (endpoint.Port != 0 || (endpoint.Path != "" && endpoint.Path != "/")) {
+			return nil, fmt.Errorf("%w: kagent BYO agents do not support a custom port or path for the %q endpoint", errUnsupported, v1alpha1.AgentProtocolA2A)
+		}
+		if endpoint.Port != 0 {
+			return nil, fmt.Errorf("%w: kagent BYO agents expose a single port; remove the custom port of the %q endpoint", errUnsupported, endpoint.Protocol)
+		}
 	}
 	workloadName := DeploymentWorkloadName(in.Deployment)
 	workloadNamespace := targetNamespace(rcfg)

@@ -1,5 +1,7 @@
 package v1alpha1
 
+import "slices"
+
 // Agent is the typed envelope for kind=Agent resources.
 type Agent struct {
 	TypeMeta `json:",inline" yaml:",inline"`
@@ -67,9 +69,59 @@ type AgentSource struct {
 	Image string `json:"image,omitempty" yaml:"image,omitempty"`
 
 	// Protocol is the application protocol spoken by the image. When omitted,
-	// A2A is inferred as the default.
-	Protocol *AgentProtocol `json:"protocol,omitempty" yaml:"protocol,omitempty" enum:"A2A,HTTP,OpenAIResponses"`
+	// A2A is inferred as the default. AGUI declares an AG-UI
+	// (Agent-User Interaction protocol, https://docs.ag-ui.com) endpoint that
+	// streams agent events to user-facing frontends.
+	Protocol *AgentProtocol `json:"protocol,omitempty" yaml:"protocol,omitempty" enum:"A2A,HTTP,OpenAIResponses,AGUI"`
+
+	// Endpoints optionally lists every protocol the image serves, with the
+	// listen port and path of each one (e.g. A2A on "/" and AG-UI on
+	// "/agui"). It is additive to Protocol: when Endpoints is omitted the
+	// agent serves Protocol only, and when both are set Protocol must appear
+	// in Endpoints and stays the primary protocol. When only Endpoints is
+	// set, validation defaults Protocol to the first entry, so readers of
+	// Protocol alone always see the primary protocol.
+	Endpoints []AgentEndpoint `json:"endpoints,omitempty" yaml:"endpoints,omitempty"`
 }
+
+// AgentEndpoint declares one protocol endpoint served by an Agent image.
+// Port and Path are relative to the deployed workload; the host is
+// constructed at deploy time by the runtime.
+type AgentEndpoint struct {
+	Protocol AgentProtocol `json:"protocol" yaml:"protocol" enum:"A2A,HTTP,OpenAIResponses,AGUI"`
+	// Port is the container listen port (1-65535). Omitted means the
+	// runtime's default agent port.
+	Port uint16 `json:"port,omitempty" yaml:"port,omitempty" minimum:"1" maximum:"65535"`
+	// Path is the HTTP path of the endpoint, e.g. "/agui". Omitted means "/".
+	Path string `json:"path,omitempty" yaml:"path,omitempty"`
+}
+
+// PrimaryProtocol returns the protocol used to invoke the agent: Protocol
+// when set, else the first declared endpoint, else A2A.
+func (s *AgentSource) PrimaryProtocol() AgentProtocol {
+	switch {
+	case s == nil:
+		return AgentProtocolA2A
+	case s.Protocol != nil:
+		return *s.Protocol
+	case len(s.Endpoints) > 0:
+		return s.Endpoints[0].Protocol
+	default:
+		return AgentProtocolA2A
+	}
+}
+
+// EffectiveEndpoints returns the endpoints the agent serves. Agents that
+// predate Endpoints yield a single endpoint for their primary protocol, so
+// callers can treat every Agent uniformly. The result is a copy: callers
+// may modify it without changing the spec.
+func (s *AgentSource) EffectiveEndpoints() []AgentEndpoint {
+	if s != nil && len(s.Endpoints) > 0 {
+		return slices.Clone(s.Endpoints)
+	}
+	return []AgentEndpoint{{Protocol: s.PrimaryProtocol()}}
+}
+
 
 // AgentProtocol is the application protocol exposed by an Agent source.
 type AgentProtocol string
@@ -78,4 +130,5 @@ const (
 	AgentProtocolA2A             AgentProtocol = "A2A"
 	AgentProtocolHTTP            AgentProtocol = "HTTP"
 	AgentProtocolOpenAIResponses AgentProtocol = "OpenAIResponses"
+	AgentProtocolAGUI            AgentProtocol = "AGUI"
 )
