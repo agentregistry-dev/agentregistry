@@ -11,9 +11,74 @@ import (
 
 func TestScheme_RegisterAllBuiltins(t *testing.T) {
 	got := Default.Kinds()
-	want := []string{"agent", "deployment", "mcpserver", "prompt", "runtime", "skill"}
+	want := []string{"agent", "deployment", "mcpserver", "model", "plugin", "prompt", "runtime", "secret", "skill"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("built-in kinds = %v, want %v", got, want)
+	}
+}
+
+func TestKindDescriptorsDriveKindMetadata(t *testing.T) {
+	descriptors := KindDescriptors()
+	gotKinds := make([]string, 0, len(descriptors))
+	for _, descriptor := range descriptors {
+		gotKinds = append(gotKinds, descriptor.Kind)
+		if descriptor.SpecSample == nil {
+			t.Fatalf("%s descriptor missing spec sample", descriptor.Kind)
+		}
+		if descriptor.NewObject == nil {
+			t.Fatalf("%s descriptor missing object constructor", descriptor.Kind)
+		}
+	}
+	if !reflect.DeepEqual(gotKinds, RegisteredKinds()) {
+		t.Fatalf("descriptor kinds = %v, want RegisteredKinds %v", gotKinds, RegisteredKinds())
+	}
+
+	agent, ok := KindDescriptorFor(KindAgent)
+	if !ok {
+		t.Fatalf("missing %s descriptor", KindAgent)
+	}
+	if agent.Storage != KindStorageTaggedArtifact {
+		t.Fatalf("agent storage = %s, want %s", agent.Storage, KindStorageTaggedArtifact)
+	}
+	if agent.Plural != "agents" || agent.Table != "v1alpha1.agents" {
+		t.Fatalf("agent routing/storage = %s/%s", agent.Plural, agent.Table)
+	}
+	if !IsTaggedArtifactKind(KindAgent) {
+		t.Fatalf("agent should be tagged artifact kind")
+	}
+	mcp, ok := KindDescriptorFor(KindMCPServer)
+	if !ok {
+		t.Fatalf("missing %s descriptor", KindMCPServer)
+	}
+	if mcp.Plural != "mcpservers" || mcp.Table != "v1alpha1.mcp_servers" {
+		t.Fatalf("mcpserver routing/storage = %s/%s", mcp.Plural, mcp.Table)
+	}
+	model, ok := KindDescriptorFor(KindModel)
+	if !ok {
+		t.Fatalf("missing %s descriptor", KindModel)
+	}
+	if model.Storage != KindStorageTaggedArtifact {
+		t.Fatalf("model storage = %s, want %s", model.Storage, KindStorageTaggedArtifact)
+	}
+	if model.Plural != "models" || model.Table != "v1alpha1.models" {
+		t.Fatalf("model routing/storage = %s/%s", model.Plural, model.Table)
+	}
+	if !IsTaggedArtifactKind(KindModel) {
+		t.Fatalf("model should be tagged artifact kind")
+	}
+
+	deployment, ok := KindDescriptorFor(KindDeployment)
+	if !ok {
+		t.Fatalf("missing %s descriptor", KindDeployment)
+	}
+	if deployment.Storage != KindStorageMutableObject {
+		t.Fatalf("deployment storage = %s, want %s", deployment.Storage, KindStorageMutableObject)
+	}
+	if deployment.Plural != "deployments" || deployment.Table != "v1alpha1.deployments" {
+		t.Fatalf("deployment routing/storage = %s/%s", deployment.Plural, deployment.Table)
+	}
+	if IsTaggedArtifactKind(KindDeployment) {
+		t.Fatalf("deployment should not be tagged artifact kind")
 	}
 }
 
@@ -27,7 +92,7 @@ func TestScheme_Register_Duplicate(t *testing.T) {
 	}
 }
 
-func TestScheme_Decode_Agent(t *testing.T) {
+func TestScheme_Decode_Agent_PreservesLegacyModelFieldsForCompatibility(t *testing.T) {
 	doc := []byte(`
 apiVersion: ar.dev/v1alpha1
 kind: Agent
@@ -66,11 +131,46 @@ spec:
 	if agent.Spec.Source.Image != "ghcr.io/example/summarizer:1.0.0" {
 		t.Fatalf("spec.source.image mismatch: %q", agent.Spec.Source.Image)
 	}
+	if agent.Spec.ModelProvider != "openai" || agent.Spec.ModelName != "gpt-4o" {
+		t.Fatalf("legacy model configuration mismatch: provider=%q model=%q",
+			agent.Spec.ModelProvider, agent.Spec.ModelName)
+	}
+	if !agent.Spec.HasLegacyModelConfiguration() {
+		t.Fatal("expected legacy model configuration to be detected")
+	}
 	if len(agent.Spec.MCPServers) != 1 ||
 		agent.Spec.MCPServers[0].Kind != KindMCPServer ||
 		agent.Spec.MCPServers[0].Name != "github-tools" ||
 		agent.Spec.MCPServers[0].Tag != "0.2" {
 		t.Fatalf("mcpServers ref mismatch: %+v", agent.Spec.MCPServers)
+	}
+	encoded, err := Encode(agent)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if !strings.Contains(string(encoded), "modelProvider: openai") ||
+		!strings.Contains(string(encoded), "modelName: gpt-4o") {
+		t.Fatalf("legacy model fields did not survive decode/encode:\n%s", encoded)
+	}
+}
+
+func TestAgentSpec_HasLegacyModelConfiguration(t *testing.T) {
+	tests := []struct {
+		name string
+		spec AgentSpec
+		want bool
+	}{
+		{name: "none", spec: AgentSpec{}, want: false},
+		{name: "provider only", spec: AgentSpec{ModelProvider: "gemini"}, want: true},
+		{name: "model only", spec: AgentSpec{ModelName: "gemini-2.5-flash"}, want: true},
+		{name: "both", spec: AgentSpec{ModelProvider: "bedrock", ModelName: "claude"}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.spec.HasLegacyModelConfiguration(); got != tt.want {
+				t.Fatalf("HasLegacyModelConfiguration() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -84,9 +184,11 @@ spec:
   title: GitHub Tools
   source:
     package:
-      registryType: oci
-      identifier: ghcr.io/example/mcp-github
-      version: "0.2"
+      origin:
+        type: oci
+        identifier: ghcr.io/example/mcp-github:0.2
+        oci:
+          serverName: io.github.example/mcp-github
       transport:
         type: stdio
 `)
@@ -98,8 +200,14 @@ spec:
 	if !ok {
 		t.Fatalf("want *MCPServer, got %T", obj)
 	}
-	if m.Spec.Source == nil || m.Spec.Source.Package == nil || m.Spec.Source.Package.Identifier != "ghcr.io/example/mcp-github" {
+	if m.Spec.Source == nil || m.Spec.Source.Package == nil || m.Spec.Source.Package.Origin.Identifier != "ghcr.io/example/mcp-github:0.2" {
 		t.Fatalf("source.package mismatch: %+v", m.Spec.Source)
+	}
+	if m.Spec.Source.Package.Origin.Type != MCPPackageOriginTypeOCI {
+		t.Fatalf("origin.type mismatch: %q", m.Spec.Source.Package.Origin.Type)
+	}
+	if m.Spec.Source.Package.Origin.OCI == nil || m.Spec.Source.Package.Origin.OCI.ServerName != "io.github.example/mcp-github" {
+		t.Fatalf("origin.oci mismatch: %+v", m.Spec.Source.Package.Origin.OCI)
 	}
 	if m.Spec.Source.Package.Transport.Type != "stdio" {
 		t.Fatalf("transport mismatch: %+v", m.Spec.Source.Package.Transport)
@@ -119,7 +227,7 @@ spec:
     tag: "1.0.0"
   runtimeRef:
     kind: Runtime
-    name: local
+    name: test-runtime
   desiredState: deployed
   env:
     OPENAI_API_KEY: "{{ .Secrets.openai }}"
@@ -137,6 +245,53 @@ spec:
 	}
 	if d.Spec.DesiredState != DesiredStateDeployed {
 		t.Fatalf("desiredState mismatch: %q", d.Spec.DesiredState)
+	}
+}
+
+func TestScheme_Decode_DeploymentRuntimeConfig(t *testing.T) {
+	doc := []byte(`
+apiVersion: ar.dev/v1alpha1
+kind: Deployment
+metadata:
+  name: weather-prod
+spec:
+  targetRef:
+    kind: MCPServer
+    name: weather
+    tag: "1.0.0"
+  runtimeRef:
+    kind: Runtime
+    name: kagent
+  env:
+    LOG_LEVEL: debug
+  runtimeConfig:
+    secretRefs:
+      - mcp-secrets
+`)
+	obj, err := Default.Decode(doc)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	d, ok := obj.(*Deployment)
+	if !ok {
+		t.Fatalf("want *Deployment, got %T", obj)
+	}
+	wantRuntimeConfig := map[string]any{"secretRefs": []any{"mcp-secrets"}}
+	if !reflect.DeepEqual(d.Spec.RuntimeConfig, wantRuntimeConfig) {
+		t.Fatalf("runtimeConfig mismatch: %+v", d.Spec.RuntimeConfig)
+	}
+
+	// JSON round-trip: the stored spec must carry runtimeConfig losslessly.
+	raw, err := json.Marshal(d.Spec)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var spec DeploymentSpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if !reflect.DeepEqual(spec, d.Spec) {
+		t.Fatalf("spec round-trip mismatch:\n got %+v\nwant %+v", spec, d.Spec)
 	}
 }
 
@@ -190,9 +345,9 @@ spec:
 apiVersion: ar.dev/v1alpha1
 kind: Runtime
 metadata:
-  name: local
+  name: test-runtime
 spec:
-  type: Local
+  type: TestRuntime
 `)
 	objs, err := Default.DecodeMulti(doc)
 	if err != nil {
@@ -275,9 +430,9 @@ spec:
 }
 
 func TestEncode_RoundTrip_YAML(t *testing.T) {
-	// Empty Namespace survives a round trip — MarshalJSON strips "default"
-	// but UnmarshalJSON intentionally does NOT re-stamp it, so callers
-	// like the importer can layer their own default on top.
+	// Empty Namespace survives a round trip. MarshalJSON strips "default"
+	// but UnmarshalJSON intentionally does not re-stamp it, so API
+	// entry points can layer their own default on top.
 	//
 	original := &Agent{
 		TypeMeta: TypeMeta{APIVersion: GroupVersion, Kind: KindAgent},
@@ -316,7 +471,7 @@ func TestEncode_RoundTrip_JSON(t *testing.T) {
 		Metadata: ObjectMeta{Name: "prod"},
 		Spec: DeploymentSpec{
 			TargetRef:    ResourceRef{Kind: KindAgent, Name: "x", Tag: "1"},
-			RuntimeRef:   ResourceRef{Kind: KindRuntime, Name: "local"},
+			RuntimeRef:   ResourceRef{Kind: KindRuntime, Name: "test-runtime"},
 			DesiredState: DesiredStateDeployed,
 			Env:          map[string]string{"FOO": "bar"},
 		},
@@ -339,7 +494,7 @@ func TestYAMLDirect_EncodeDecodeRuntime(t *testing.T) {
 	r := &Runtime{
 		TypeMeta: TypeMeta{APIVersion: GroupVersion, Kind: KindRuntime},
 		Metadata: ObjectMeta{Name: "k8s"},
-		Spec:     RuntimeSpec{Type: TypeKubernetes, Config: map[string]any{"namespace": "agentregistry"}},
+		Spec:     RuntimeSpec{Type: testRuntimeType, Config: map[string]any{"namespace": "agentregistry"}},
 	}
 	y, err := yaml.Marshal(r)
 	if err != nil {
@@ -349,7 +504,7 @@ func TestYAMLDirect_EncodeDecodeRuntime(t *testing.T) {
 	if err := yaml.Unmarshal(y, &got); err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
-	if got.Spec.Type != TypeKubernetes ||
+	if got.Spec.Type != testRuntimeType ||
 		got.Spec.Config["namespace"] != "agentregistry" {
 		t.Fatalf("yaml round-trip mismatch: %+v", got)
 	}

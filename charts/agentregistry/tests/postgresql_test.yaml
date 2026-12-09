@@ -4,9 +4,9 @@ templates:
   - postgresql-secret.yaml
 
 tests:
-  # ── Bundled enabled (default) ─────────────────────────────────────────────
+  # ── type=bundled (default) ────────────────────────────────────────────────
 
-  - it: renders PVC, Deployment, and Service when bundled is enabled
+  - it: renders PVC, Deployment, and Service when type=bundled
     template: postgresql.yaml
     asserts:
       - hasDocuments:
@@ -21,6 +21,9 @@ tests:
       - equal:
           path: metadata.name
           value: RELEASE-NAME-agentregistry-postgresql
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
       - equal:
           path: spec.resources.requests.storage
           value: 5Gi
@@ -38,6 +41,9 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-agentregistry-postgresql
       - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+      - equal:
           path: spec.strategy.type
           value: Recreate
 
@@ -49,7 +55,7 @@ tests:
           path: spec.template.spec.containers[0].image
           value: 'docker.io/library/postgres:18'
 
-  - it: Deployment image can be overridden to pgvector via component fields
+  - it: Deployment image can be overridden to a custom image via component fields
     template: postgresql.yaml
     set:
       database.postgres.bundled.image.repository: pgvector
@@ -163,6 +169,9 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-agentregistry-postgresql
       - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+      - equal:
           path: spec.ports[0].port
           value: 5432
 
@@ -174,24 +183,16 @@ tests:
           path: spec.type
           value: ClusterIP
 
-  # ── Bundled disabled ──────────────────────────────────────────────────────
+  # ── type=external ────────────────────────────────────────────────────────
 
-  - it: renders nothing when bundled is disabled
+  - it: renders nothing when type=external
     template: postgresql.yaml
     set:
-      database.postgres.bundled.enabled: false
-      database.postgres.url: "postgres://user:pass@host:5432/db"
+      database.postgres.type: external
+      database.postgres.external.url: "postgres://user:pass@host:5432/db"
     asserts:
       - hasDocuments:
           count: 0
-
-  - it: still renders when bundled is enabled and url is also set
-    template: postgresql.yaml
-    set:
-      database.postgres.url: "postgres://user:pass@host:5432/db"
-    asserts:
-      - hasDocuments:
-          count: 3
 
   # ── Custom storage size ───────────────────────────────────────────────────
 
@@ -207,9 +208,32 @@ tests:
           path: spec.resources.requests.storage
           value: 10Gi
 
+  # ── StorageClass ──────────────────────────────────────────────────────────
+
+  - it: omits storageClassName by default (uses cluster default StorageClass)
+    template: postgresql.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - notExists:
+          path: spec.storageClassName
+
+  - it: sets storageClassName when storageClass is provided
+    template: postgresql.yaml
+    set:
+      database.postgres.bundled.storageClass: fast-ssd
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: spec.storageClassName
+          value: fast-ssd
+
   # ── postgresql-secret.yaml ────────────────────────────────────────────────
 
-  - it: creates postgresql secret when bundled is enabled
+  - it: creates postgresql secret when type=bundled
     template: postgresql-secret.yaml
     asserts:
       - hasDocuments:
@@ -219,6 +243,9 @@ tests:
       - equal:
           path: metadata.name
           value: RELEASE-NAME-agentregistry-postgresql
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
       - isNotNull:
           path: data["POSTGRES_PASSWORD"]
 
@@ -237,19 +264,11 @@ tests:
           path: metadata.labels["app.kubernetes.io/component"]
           value: database
 
-  - it: creates postgresql secret even when url is set (bundled still enabled)
+  - it: does not create postgresql secret when type=external
     template: postgresql-secret.yaml
     set:
-      database.postgres.url: "postgres://user:pass@host:5432/db"
-    asserts:
-      - hasDocuments:
-          count: 1
-
-  - it: does not create postgresql secret when bundled is disabled
-    template: postgresql-secret.yaml
-    set:
-      database.postgres.bundled.enabled: false
-      database.postgres.url: "postgres://user:pass@host:5432/db"
+      database.postgres.type: external
+      database.postgres.external.url: "postgres://user:pass@host:5432/db"
     asserts:
       - hasDocuments:
           count: 0

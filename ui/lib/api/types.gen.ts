@@ -14,14 +14,24 @@ export type Agent = {
 
 export type AgentSource = {
     image?: string;
-    repository?: Repository;
+    protocol?: 'A2A' | 'HTTP' | 'OpenAIResponses';
 };
 
 export type AgentSpec = {
     description?: string;
+    iconUrl?: string;
+    instructions?: ResourceRef;
     mcpServers?: Array<ResourceRef> | null;
+    /**
+     * @deprecated
+     */
     modelName?: string;
+    /**
+     * @deprecated
+     */
     modelProvider?: string;
+    plugins?: Array<ResourceRef> | null;
+    skills?: Array<ResourceRef> | null;
     source?: AgentSource;
     title?: string;
 };
@@ -40,6 +50,22 @@ export type ApplyResultsResponse = {
     results: Array<ApplyResult> | null;
 };
 
+export type CommandEntry = {
+    allowedTools?: Array<string> | null;
+    argumentHint?: string;
+    content?: string;
+    description?: string;
+    model?: string;
+    source?: string;
+};
+
+export type CommandsField = {
+    Map: {
+        [key: string]: CommandEntry;
+    };
+    Paths: PathOrPaths;
+};
+
 export type Condition = {
     lastTransitionTime?: string;
     message?: string;
@@ -53,12 +79,24 @@ export type Deployment = {
     kind: string;
     metadata: ObjectMeta;
     spec: DeploymentSpec;
-    status?: Status;
+    status?: DeploymentStatus;
+};
+
+export type DeploymentHarness = {
+    permissionMode?: string;
+    type: string;
 };
 
 export type DeploymentRef = {
     name: string;
     namespace?: string;
+};
+
+export type DeploymentRuntimeStatus = {
+    endpoint?: string;
+    id?: string;
+    name?: string;
+    resourceId?: string;
 };
 
 export type DeploymentSpec = {
@@ -67,11 +105,18 @@ export type DeploymentSpec = {
     env?: {
         [key: string]: string;
     };
+    harness?: DeploymentHarness;
+    modelRef?: ModelRef;
     runtimeConfig?: {
         [key: string]: unknown;
     };
     runtimeRef: ResourceRef;
     targetRef: ResourceRef;
+};
+
+export type DeploymentStatus = {
+    conditions?: Array<Condition> | null;
+    runtime?: DeploymentRuntimeStatus;
 };
 
 export type ErrorDetail = {
@@ -116,15 +161,81 @@ export type ErrorModel = {
     type?: string;
 };
 
+export type HttpHeader = {
+    name: string;
+    value?: string;
+};
+
 export type HealthBody = {
-    /**
-     * Platform mode
-     */
-    platform_mode?: 'docker' | 'kubernetes';
     /**
      * Health status
      */
     status: string;
+};
+
+export type HookEntry = {
+    allowedEnvVars?: Array<string> | null;
+    async?: boolean;
+    asyncRewake?: boolean;
+    command?: string;
+    headers?: {
+        [key: string]: string;
+    };
+    if?: string;
+    input?: unknown;
+    model?: string;
+    once?: boolean;
+    prompt?: string;
+    server?: string;
+    shell?: string;
+    statusMessage?: string;
+    timeout?: number;
+    tool?: string;
+    type: string;
+    url?: string;
+};
+
+export type HookMatcherGroup = {
+    hooks: Array<HookEntry> | null;
+    matcher?: string;
+};
+
+export type HooksField = {
+    Events: {
+        [key: string]: Array<HookMatcherGroup> | null;
+    };
+    Path: string;
+    Raw: unknown;
+};
+
+export type LspServerEntry = {
+    args?: Array<string> | null;
+    command: string;
+    env?: {
+        [key: string]: string;
+    };
+    extensionToLanguage: {
+        [key: string]: string;
+    };
+    initializationOptions?: unknown;
+    maxRestarts?: number;
+    settings?: unknown;
+    startupTimeout?: number;
+    transport?: string;
+    workspaceFolder?: string;
+};
+
+export type LspServersField = {
+    Path: string;
+    Raw: unknown;
+    Servers: {
+        [key: string]: LspServerEntry;
+    };
+};
+
+export type ListMetadata = {
+    count: number;
+    nextCursor?: string;
 };
 
 export type ListOutputAgentBody = {
@@ -142,6 +253,16 @@ export type ListOutputMcpServerBody = {
     nextCursor?: string;
 };
 
+export type ListOutputModelBody = {
+    items: Array<Model> | null;
+    nextCursor?: string;
+};
+
+export type ListOutputPluginBody = {
+    items: Array<Plugin> | null;
+    nextCursor?: string;
+};
+
 export type ListOutputPromptBody = {
     items: Array<Prompt> | null;
     nextCursor?: string;
@@ -152,66 +273,72 @@ export type ListOutputRuntimeBody = {
     nextCursor?: string;
 };
 
+export type ListOutputSecretBody = {
+    items: Array<Secret> | null;
+    nextCursor?: string;
+};
+
 export type ListOutputSkillBody = {
     items: Array<Skill> | null;
     nextCursor?: string;
 };
 
-export type McpArgument = {
-    choices?: Array<string> | null;
-    default?: string;
-    description?: string;
-    format?: string;
-    isRepeated?: boolean;
-    isRequired?: boolean;
-    isSecret?: boolean;
-    name?: string;
-    placeholder?: string;
-    type: string;
-    value?: string;
-    valueHint?: string;
-    variables?: {
-        [key: string]: McpInputVariable;
-    };
+export type LocalSecretReference = {
+    name: string;
 };
 
-export type McpInputVariable = {
-    choices?: Array<string> | null;
-    default?: string;
-    description?: string;
-    format?: string;
-    isRequired?: boolean;
-    isSecret?: boolean;
-    placeholder?: string;
+export type McpArgument = {
+    name?: string;
+    type: string;
     value?: string;
 };
 
 export type McpKeyValueInput = {
-    choices?: Array<string> | null;
-    default?: string;
-    description?: string;
-    format?: string;
     isRequired?: boolean;
-    isSecret?: boolean;
     name: string;
-    placeholder?: string;
     value?: string;
-    variables?: {
-        [key: string]: McpInputVariable;
-    };
 };
 
 export type McpPackage = {
-    environmentVariables?: Array<McpKeyValueInput> | null;
-    fileSha256?: string;
-    identifier: string;
-    packageArguments?: Array<McpArgument> | null;
-    registryBaseUrl?: string;
-    registryType: string;
-    runtimeArguments?: Array<McpArgument> | null;
-    runtimeHint?: string;
+    launch?: McpPackageLaunch;
+    origin: McpPackageOrigin;
     transport: McpTransport;
-    version?: string;
+};
+
+export type McpPackageLaunch = {
+    args?: Array<McpArgument> | null;
+    command?: string;
+    env?: Array<McpKeyValueInput> | null;
+};
+
+export type McpPackageOrigin = {
+    identifier: string;
+    npm?: McpPackageOriginNpm;
+    oci?: McpPackageOriginOci;
+    pypi?: McpPackageOriginPyPi;
+    type: string;
+};
+
+export type McpPackageOriginNpm = {
+    mirror?: string;
+    serverName: string;
+    version: string;
+};
+
+export type McpPackageOriginOci = {
+    serverName: string;
+};
+
+export type McpPackageOriginPyPi = {
+    mirror?: string;
+    serverName: string;
+    version: string;
+};
+
+export type McpRemote = {
+    headers?: Array<HttpHeader> | null;
+    type: string;
+    url: string;
 };
 
 export type McpServer = {
@@ -222,22 +349,111 @@ export type McpServer = {
     status?: Status;
 };
 
+export type McpServerEntry = {
+    args?: Array<string> | null;
+    command?: string;
+    env?: {
+        [key: string]: string;
+    };
+    headers?: {
+        [key: string]: string;
+    };
+    headersHelper?: string;
+    oauth?: McpServerOAuth;
+    type?: string;
+    url?: string;
+};
+
+export type McpServerOAuth = {
+    authServerMetadataUrl?: string;
+    callbackPort?: number;
+    clientId?: string;
+    scopes?: Array<string> | null;
+};
+
 export type McpServerSource = {
     package?: McpPackage;
-    repository?: Repository;
 };
 
 export type McpServerSpec = {
     description?: string;
-    remote?: McpTransport;
+    iconUrl?: string;
+    remote?: McpRemote;
     source?: McpServerSource;
     title?: string;
 };
 
+export type McpServersField = {
+    Path: string;
+    Raw: unknown;
+    Servers: {
+        [key: string]: McpServerEntry;
+    };
+};
+
 export type McpTransport = {
-    headers?: Array<McpKeyValueInput> | null;
+    path?: string;
+    port?: number;
     type: string;
-    url?: string;
+};
+
+export type MarketplaceResponse = {
+    $schema?: string;
+    name: string;
+    owner: Owner;
+    plugins: Array<PluginEntry>;
+};
+
+export type Model = {
+    apiVersion: string;
+    kind: string;
+    metadata: ObjectMeta;
+    spec: ModelSpec;
+    status?: Status;
+};
+
+export type ModelAuthConfig = {
+    secretRef?: SecretKeyRef;
+    strategy: 'runtime' | 'secretRef' | 'passthrough';
+};
+
+export type ModelEndpointConfig = {
+    baseUrl?: string;
+    region?: string;
+    tls?: ModelTlsConfig;
+};
+
+export type ModelRef = {
+    name: string;
+    namespace?: string;
+    tag?: string;
+};
+
+export type ModelSpec = {
+    auth?: ModelAuthConfig;
+    description?: string;
+    endpoint?: ModelEndpointConfig;
+    iconUrl?: string;
+    model: string;
+    provider: 'bedrock';
+    title?: string;
+};
+
+export type ModelTlsConfig = {
+    caCertSecretRef?: SecretKeyRef;
+    disableVerify?: boolean;
+};
+
+export type MonitorEntry = {
+    command: string;
+    description: string;
+    name: string;
+    when?: string;
+};
+
+export type MonitorsField = {
+    Entries: Array<MonitorEntry> | null;
+    Path: string;
 };
 
 export type ObjectMeta = {
@@ -256,11 +472,164 @@ export type ObjectMeta = {
     updatedAt?: string;
 };
 
+export type OfficialMeta = {
+    isLatest: boolean;
+    publishedAt?: string;
+    status?: string;
+    statusChangedAt?: string;
+    updatedAt?: string;
+};
+
+export type Owner = {
+    email?: string;
+    name: string;
+};
+
+export type PathOrPaths = {
+    Values: Array<string> | null;
+    WasArray: boolean;
+};
+
 export type PingBody = {
     /**
      * Ping response
      */
     pong: boolean;
+};
+
+export type Plugin = {
+    apiVersion: string;
+    kind: string;
+    metadata: ObjectMeta;
+    spec: PluginSpec;
+    status?: PluginStatus;
+};
+
+export type PluginAuthor = {
+    email?: string;
+    name: string;
+    url?: string;
+};
+
+export type PluginChannel = {
+    displayName?: string;
+    server: string;
+    userConfig?: {
+        [key: string]: PluginUserConfigField;
+    };
+};
+
+export type PluginDependency = {
+    marketplace?: string;
+    name?: string;
+    version?: string;
+};
+
+export type PluginEntry = {
+    description?: string;
+    name: string;
+    source: unknown;
+    version?: string;
+};
+
+export type PluginExperimental = {
+    monitors?: MonitorsField;
+    themes?: PathOrPaths;
+};
+
+export type PluginHook = {
+    event: string;
+    type?: string;
+};
+
+export type PluginInventory = {
+    agents?: Array<string> | null;
+    commands?: Array<string> | null;
+    executables?: Array<string> | null;
+    hooks?: Array<PluginHook> | null;
+    mcpServers?: Array<string> | null;
+    skills?: Array<PluginSkill> | null;
+};
+
+export type PluginManifest = {
+    $schema?: string;
+    agents?: PathOrPaths;
+    author?: PluginAuthor;
+    channels?: Array<PluginChannel> | null;
+    commands?: CommandsField;
+    defaultEnabled?: boolean;
+    dependencies?: Array<PluginDependency> | null;
+    description?: string;
+    displayName?: string;
+    experimental?: PluginExperimental;
+    homepage?: string;
+    hooks?: HooksField;
+    keywords?: Array<string> | null;
+    license?: string;
+    lspServers?: LspServersField;
+    mcpServers?: McpServersField;
+    monitors?: MonitorsField;
+    name: string;
+    outputStyles?: PathOrPaths;
+    repository?: string;
+    settings?: unknown;
+    skills?: PathOrPaths;
+    themes?: PathOrPaths;
+    userConfig?: {
+        [key: string]: PluginUserConfigField;
+    };
+    version?: string;
+};
+
+export type PluginResolvedSource = {
+    commit?: string;
+    digest?: string;
+    type: string;
+};
+
+export type PluginSkill = {
+    description?: string;
+    name: string;
+};
+
+export type PluginSource = {
+    git?: PluginSourceGit;
+    oci?: PluginSourceOci;
+    type: string;
+};
+
+export type PluginSourceGit = {
+    repository: Repository;
+};
+
+export type PluginSourceOci = {
+    reference: string;
+};
+
+export type PluginSpec = {
+    description?: string;
+    iconUrl?: string;
+    source?: PluginSource;
+    title?: string;
+};
+
+export type PluginStatus = {
+    conditions?: Array<Condition> | null;
+    inventory?: PluginInventory;
+    manifest?: PluginManifest;
+    resolvedSource?: PluginResolvedSource;
+};
+
+export type PluginUserConfigField = {
+    default?: unknown;
+    description: string;
+    max?: number;
+    min?: number;
+    multiple?: boolean;
+    required?: boolean;
+    sensitive?: boolean;
+    title: string;
+    type: string;
 };
 
 export type Prompt = {
@@ -274,11 +643,13 @@ export type Prompt = {
 export type PromptSpec = {
     content?: string;
     description?: string;
+    iconUrl?: string;
 };
 
 export type Repository = {
     branch?: string;
     commit?: string;
+    credentialsRef?: LocalSecretReference;
     subfolder?: string;
     url?: string;
 };
@@ -290,12 +661,16 @@ export type ResourceRef = {
     tag?: string;
 };
 
+export type ResponseMeta = {
+    'io.modelcontextprotocol.registry/official'?: OfficialMeta;
+};
+
 export type Runtime = {
     apiVersion: string;
     kind: string;
     metadata: ObjectMeta;
     spec: RuntimeSpec;
-    status?: Status;
+    status?: RuntimeStatus;
 };
 
 export type RuntimeSpec = {
@@ -306,12 +681,101 @@ export type RuntimeSpec = {
     type: string;
 };
 
+export type RuntimeStatus = {
+    conditions?: Array<Condition> | null;
+};
+
+export type Secret = {
+    apiVersion: string;
+    kind: string;
+    metadata: ObjectMeta;
+    spec: SecretSpec;
+    status?: SecretStatus;
+};
+
+export type SecretKeyRef = {
+    key?: string;
+    name: string;
+    namespace?: string;
+};
+
+export type SecretSpec = {
+    data?: {
+        [key: string]: string;
+    };
+    immutable?: boolean;
+    stringData?: {
+        [key: string]: string;
+    };
+    type?: string;
+};
+
+export type SecretStatus = {
+    dataKeys?: Array<string> | null;
+};
+
+export type ServerArgument = {
+    name?: string;
+    type: string;
+    value?: string;
+};
+
+export type ServerDetail = {
+    $schema?: string;
+    description: string;
+    name: string;
+    packages?: Array<ServerPackage> | null;
+    remotes?: Array<ServerTransport> | null;
+    title?: string;
+    version: string;
+    websiteUrl?: string;
+};
+
+export type ServerInput = {
+    isRequired?: boolean;
+    name: string;
+    value?: string;
+};
+
+export type ServerListResponse = {
+    metadata: ListMetadata;
+    servers: Array<ServerResponse> | null;
+};
+
+export type ServerPackage = {
+    environmentVariables?: Array<ServerInput> | null;
+    fileSha256?: string;
+    identifier: string;
+    packageArguments?: Array<ServerArgument> | null;
+    registryBaseUrl?: string;
+    registryType: string;
+    runtimeArguments?: Array<ServerArgument> | null;
+    runtimeHint?: string;
+    transport: ServerTransport;
+    version: string;
+};
+
+export type ServerResponse = {
+    _meta?: ResponseMeta;
+    server: ServerDetail;
+};
+
+export type ServerTransport = {
+    headers?: Array<ServerInput> | null;
+    type: string;
+    url?: string;
+};
+
 export type Skill = {
     apiVersion: string;
     kind: string;
     metadata: ObjectMeta;
     spec: SkillSpec;
-    status?: Status;
+    status?: SkillStatus;
+};
+
+export type SkillResolvedSource = {
+    commit?: string;
 };
 
 export type SkillSource = {
@@ -320,8 +784,14 @@ export type SkillSource = {
 
 export type SkillSpec = {
     description?: string;
+    iconUrl?: string;
     source?: SkillSource;
     title?: string;
+};
+
+export type SkillStatus = {
+    conditions?: Array<Condition> | null;
+    resolvedSource?: SkillResolvedSource;
 };
 
 export type Status = {
@@ -342,6 +812,149 @@ export type VersionBody = {
      */
     version: string;
 };
+
+export type PluginMarketplaceGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/plugin-marketplace/marketplace.json';
+};
+
+export type PluginMarketplaceGetErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type PluginMarketplaceGetError = PluginMarketplaceGetErrors[keyof PluginMarketplaceGetErrors];
+
+export type PluginMarketplaceGetResponses = {
+    /**
+     * OK
+     */
+    200: MarketplaceResponse;
+};
+
+export type PluginMarketplaceGetResponse = PluginMarketplaceGetResponses[keyof PluginMarketplaceGetResponses];
+
+export type McpRegistryListServersData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Opaque pagination cursor from a prior response.
+         */
+        cursor?: string;
+        /**
+         * Max servers to return (capped at 100).
+         */
+        limit?: number;
+        /**
+         * Substring match on the server name.
+         */
+        search?: string;
+        /**
+         * RFC3339 timestamp; only servers updated at or after this time.
+         */
+        updated_since?: string;
+        /**
+         * 'latest' (default) or a specific version tag.
+         */
+        version?: string;
+        /**
+         * Include servers pending deletion.
+         */
+        include_deleted?: boolean;
+    };
+    url: '/v0.1/servers';
+};
+
+export type McpRegistryListServersErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type McpRegistryListServersError = McpRegistryListServersErrors[keyof McpRegistryListServersErrors];
+
+export type McpRegistryListServersResponses = {
+    /**
+     * OK
+     */
+    200: ServerListResponse;
+};
+
+export type McpRegistryListServersResponse = McpRegistryListServersResponses[keyof McpRegistryListServersResponses];
+
+export type McpRegistryListServerVersionsData = {
+    body?: never;
+    path: {
+        /**
+         * URL-encoded '<namespace>/<name>' server name.
+         */
+        serverName: string;
+    };
+    query?: {
+        cursor?: string;
+        limit?: number;
+        include_deleted?: boolean;
+    };
+    url: '/v0.1/servers/{serverName}/versions';
+};
+
+export type McpRegistryListServerVersionsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type McpRegistryListServerVersionsError = McpRegistryListServerVersionsErrors[keyof McpRegistryListServerVersionsErrors];
+
+export type McpRegistryListServerVersionsResponses = {
+    /**
+     * OK
+     */
+    200: ServerListResponse;
+};
+
+export type McpRegistryListServerVersionsResponse = McpRegistryListServerVersionsResponses[keyof McpRegistryListServerVersionsResponses];
+
+export type McpRegistryGetServerVersionData = {
+    body?: never;
+    path: {
+        /**
+         * URL-encoded '<namespace>/<name>' server name.
+         */
+        serverName: string;
+        /**
+         * A specific version tag, or 'latest'.
+         */
+        version: string;
+    };
+    query?: never;
+    url: '/v0.1/servers/{serverName}/versions/{version}';
+};
+
+export type McpRegistryGetServerVersionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type McpRegistryGetServerVersionError = McpRegistryGetServerVersionErrors[keyof McpRegistryGetServerVersionErrors];
+
+export type McpRegistryGetServerVersionResponses = {
+    /**
+     * OK
+     */
+    200: ServerResponse;
+};
+
+export type McpRegistryGetServerVersionResponse = McpRegistryGetServerVersionResponses[keyof McpRegistryGetServerVersionResponses];
 
 export type ListAgentsData = {
     body?: never;
@@ -440,10 +1053,6 @@ export type DeleteAgentData = {
          * Namespace (internal; defaults to 'default').
          */
         namespace?: string;
-        /**
-         * Skip provider-specific teardown and only remove the registry record.
-         */
-        force?: boolean;
     };
     url: '/v0/agents/{name}/{tag}';
 };
@@ -536,9 +1145,13 @@ export type DeleteBatchData = {
     path?: never;
     query?: {
         /**
-         * Run validation and enrichment without mutating the store. Defaults to false.
+         * Run validation without mutating the store. Defaults to false.
          */
         dryRun?: boolean;
+        /**
+         * Namespace for documents that omit metadata.namespace; documents naming a different namespace fail. Empty keeps each document's namespace (default 'default'). 'all' is rejected.
+         */
+        namespace?: string;
     };
     url: '/v0/apply';
 };
@@ -566,9 +1179,13 @@ export type ApplyBatchData = {
     path?: never;
     query?: {
         /**
-         * Run validation and enrichment without mutating the store. Defaults to false.
+         * Run validation without mutating the store. Defaults to false.
          */
         dryRun?: boolean;
+        /**
+         * Namespace for documents that omit metadata.namespace; documents naming a different namespace fail. Empty keeps each document's namespace (default 'default'). 'all' is rejected.
+         */
+        namespace?: string;
     };
     url: '/v0/apply';
 };
@@ -623,6 +1240,10 @@ export type ListDeploymentsData = {
          * Include rows with a deletionTimestamp.
          */
         includeTerminating?: boolean;
+        /**
+         * Deployment origin filter: managed or discovered.
+         */
+        origin?: string;
     };
     url: '/v0/deployments';
 };
@@ -655,10 +1276,6 @@ export type DeleteDeploymentData = {
          * Namespace (internal; defaults to 'default').
          */
         namespace?: string;
-        /**
-         * Skip provider-specific teardown and only remove the registry record.
-         */
-        force?: boolean;
     };
     url: '/v0/deployments/{name}';
 };
@@ -867,10 +1484,6 @@ export type DeleteMcpserverData = {
          * Namespace (internal; defaults to 'default').
          */
         namespace?: string;
-        /**
-         * Skip provider-specific teardown and only remove the registry record.
-         */
-        force?: boolean;
     };
     url: '/v0/mcpservers/{name}/{tag}';
 };
@@ -958,6 +1571,190 @@ export type ListTagsMcpserverResponses = {
 
 export type ListTagsMcpserverResponse = ListTagsMcpserverResponses[keyof ListTagsMcpserverResponses];
 
+export type ListModelsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Namespace (defaults to 'default'; 'all' lists across all namespaces).
+         */
+        namespace?: string;
+        /**
+         * Max items to return (default 50).
+         */
+        limit?: number;
+        /**
+         * Opaque pagination cursor.
+         */
+        cursor?: string;
+        /**
+         * Label selector: key=value,key2=value2.
+         */
+        labels?: string;
+        /**
+         * Restrict the result set to one tag value (tagged artifact kinds only).
+         */
+        tag?: string;
+        /**
+         * Only return the literal latest tag per (namespace, name). Equivalent to tag=latest for tagged kinds.
+         */
+        latestOnly?: boolean;
+        /**
+         * Include rows with a deletionTimestamp.
+         */
+        includeTerminating?: boolean;
+    };
+    url: '/v0/models';
+};
+
+export type ListModelsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListModelsError = ListModelsErrors[keyof ListModelsErrors];
+
+export type ListModelsResponses = {
+    /**
+     * OK
+     */
+    200: ListOutputModelBody;
+};
+
+export type ListModelsResponse = ListModelsResponses[keyof ListModelsResponses];
+
+export type GetLatestModelData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/models/{name}';
+};
+
+export type GetLatestModelErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetLatestModelError = GetLatestModelErrors[keyof GetLatestModelErrors];
+
+export type GetLatestModelResponses = {
+    /**
+     * OK
+     */
+    200: Model;
+};
+
+export type GetLatestModelResponse = GetLatestModelResponses[keyof GetLatestModelResponses];
+
+export type DeleteModelData = {
+    body?: never;
+    path: {
+        name: string;
+        tag: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/models/{name}/{tag}';
+};
+
+export type DeleteModelErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type DeleteModelError = DeleteModelErrors[keyof DeleteModelErrors];
+
+export type DeleteModelResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteModelResponse = DeleteModelResponses[keyof DeleteModelResponses];
+
+export type GetModelData = {
+    body?: never;
+    path: {
+        name: string;
+        tag: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/models/{name}/{tag}';
+};
+
+export type GetModelErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetModelError = GetModelErrors[keyof GetModelErrors];
+
+export type GetModelResponses = {
+    /**
+     * OK
+     */
+    200: Model;
+};
+
+export type GetModelResponse = GetModelResponses[keyof GetModelResponses];
+
+export type ListTagsModelData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/models/{name}/tags';
+};
+
+export type ListTagsModelErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListTagsModelError = ListTagsModelErrors[keyof ListTagsModelErrors];
+
+export type ListTagsModelResponses = {
+    /**
+     * OK
+     */
+    200: ListOutputModelBody;
+};
+
+export type ListTagsModelResponse = ListTagsModelResponses[keyof ListTagsModelResponses];
+
 export type PingV0Data = {
     body?: never;
     path?: never;
@@ -982,6 +1779,190 @@ export type PingV0Responses = {
 };
 
 export type PingV0Response = PingV0Responses[keyof PingV0Responses];
+
+export type ListPluginsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Namespace (defaults to 'default'; 'all' lists across all namespaces).
+         */
+        namespace?: string;
+        /**
+         * Max items to return (default 50).
+         */
+        limit?: number;
+        /**
+         * Opaque pagination cursor.
+         */
+        cursor?: string;
+        /**
+         * Label selector: key=value,key2=value2.
+         */
+        labels?: string;
+        /**
+         * Restrict the result set to one tag value (tagged artifact kinds only).
+         */
+        tag?: string;
+        /**
+         * Only return the literal latest tag per (namespace, name). Equivalent to tag=latest for tagged kinds.
+         */
+        latestOnly?: boolean;
+        /**
+         * Include rows with a deletionTimestamp.
+         */
+        includeTerminating?: boolean;
+    };
+    url: '/v0/plugins';
+};
+
+export type ListPluginsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListPluginsError = ListPluginsErrors[keyof ListPluginsErrors];
+
+export type ListPluginsResponses = {
+    /**
+     * OK
+     */
+    200: ListOutputPluginBody;
+};
+
+export type ListPluginsResponse = ListPluginsResponses[keyof ListPluginsResponses];
+
+export type GetLatestPluginData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/plugins/{name}';
+};
+
+export type GetLatestPluginErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetLatestPluginError = GetLatestPluginErrors[keyof GetLatestPluginErrors];
+
+export type GetLatestPluginResponses = {
+    /**
+     * OK
+     */
+    200: Plugin;
+};
+
+export type GetLatestPluginResponse = GetLatestPluginResponses[keyof GetLatestPluginResponses];
+
+export type DeletePluginData = {
+    body?: never;
+    path: {
+        name: string;
+        tag: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/plugins/{name}/{tag}';
+};
+
+export type DeletePluginErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type DeletePluginError = DeletePluginErrors[keyof DeletePluginErrors];
+
+export type DeletePluginResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeletePluginResponse = DeletePluginResponses[keyof DeletePluginResponses];
+
+export type GetPluginData = {
+    body?: never;
+    path: {
+        name: string;
+        tag: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/plugins/{name}/{tag}';
+};
+
+export type GetPluginErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetPluginError = GetPluginErrors[keyof GetPluginErrors];
+
+export type GetPluginResponses = {
+    /**
+     * OK
+     */
+    200: Plugin;
+};
+
+export type GetPluginResponse = GetPluginResponses[keyof GetPluginResponses];
+
+export type ListTagsPluginData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/plugins/{name}/tags';
+};
+
+export type ListTagsPluginErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListTagsPluginError = ListTagsPluginErrors[keyof ListTagsPluginErrors];
+
+export type ListTagsPluginResponses = {
+    /**
+     * OK
+     */
+    200: ListOutputPluginBody;
+};
+
+export type ListTagsPluginResponse = ListTagsPluginResponses[keyof ListTagsPluginResponses];
 
 export type ListPromptsData = {
     body?: never;
@@ -1080,10 +2061,6 @@ export type DeletePromptData = {
          * Namespace (internal; defaults to 'default').
          */
         namespace?: string;
-        /**
-         * Skip provider-specific teardown and only remove the registry record.
-         */
-        force?: boolean;
     };
     url: '/v0/prompts/{name}/{tag}';
 };
@@ -1235,10 +2212,6 @@ export type DeleteRuntimeData = {
          * Namespace (internal; defaults to 'default').
          */
         namespace?: string;
-        /**
-         * Skip provider-specific teardown and only remove the registry record.
-         */
-        force?: boolean;
     };
     url: '/v0/runtimes/{name}';
 };
@@ -1324,6 +2297,156 @@ export type ApplyRuntimeResponses = {
 };
 
 export type ApplyRuntimeResponse = ApplyRuntimeResponses[keyof ApplyRuntimeResponses];
+
+export type ListSecretsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Namespace (defaults to 'default'; 'all' lists across all namespaces).
+         */
+        namespace?: string;
+        /**
+         * Max items to return (default 50).
+         */
+        limit?: number;
+        /**
+         * Opaque pagination cursor.
+         */
+        cursor?: string;
+        /**
+         * Label selector: key=value,key2=value2.
+         */
+        labels?: string;
+        /**
+         * Restrict the result set to one tag value (tagged artifact kinds only).
+         */
+        tag?: string;
+        /**
+         * Only return the literal latest tag per (namespace, name). Equivalent to tag=latest for tagged kinds.
+         */
+        latestOnly?: boolean;
+        /**
+         * Include rows with a deletionTimestamp.
+         */
+        includeTerminating?: boolean;
+    };
+    url: '/v0/secrets';
+};
+
+export type ListSecretsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListSecretsError = ListSecretsErrors[keyof ListSecretsErrors];
+
+export type ListSecretsResponses = {
+    /**
+     * OK
+     */
+    200: ListOutputSecretBody;
+};
+
+export type ListSecretsResponse = ListSecretsResponses[keyof ListSecretsResponses];
+
+export type DeleteSecretData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/secrets/{name}';
+};
+
+export type DeleteSecretErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type DeleteSecretError = DeleteSecretErrors[keyof DeleteSecretErrors];
+
+export type DeleteSecretResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteSecretResponse = DeleteSecretResponses[keyof DeleteSecretResponses];
+
+export type GetLatestSecretData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/secrets/{name}';
+};
+
+export type GetLatestSecretErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetLatestSecretError = GetLatestSecretErrors[keyof GetLatestSecretErrors];
+
+export type GetLatestSecretResponses = {
+    /**
+     * OK
+     */
+    200: Secret;
+};
+
+export type GetLatestSecretResponse = GetLatestSecretResponses[keyof GetLatestSecretResponses];
+
+export type ApplySecretData = {
+    body?: Secret;
+    path: {
+        name: string;
+    };
+    query?: {
+        /**
+         * Namespace (internal; defaults to 'default').
+         */
+        namespace?: string;
+    };
+    url: '/v0/secrets/{name}';
+};
+
+export type ApplySecretErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ApplySecretError = ApplySecretErrors[keyof ApplySecretErrors];
+
+export type ApplySecretResponses = {
+    /**
+     * OK
+     */
+    200: Secret;
+};
+
+export type ApplySecretResponse = ApplySecretResponses[keyof ApplySecretResponses];
 
 export type ListSkillsData = {
     body?: never;
@@ -1422,10 +2545,6 @@ export type DeleteSkillData = {
          * Namespace (internal; defaults to 'default').
          */
         namespace?: string;
-        /**
-         * Skip provider-specific teardown and only remove the registry record.
-         */
-        force?: boolean;
     };
     url: '/v0/skills/{name}/{tag}';
 };

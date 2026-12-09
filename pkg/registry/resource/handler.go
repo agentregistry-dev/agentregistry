@@ -14,12 +14,14 @@
 //	DELETE {basePrefix}/{pluralKind}/{name}/{tag}?namespace={ns}     delete exact tag (tagged content kinds only)
 //
 // Direct PUT is registered only for mutable object stores. Content-registry
-// artifact kinds (Agent, MCPServer, Skill, Prompt) use metadata.tag and are
+// artifact kinds (Agent, MCPServer, Model, Plugin, Skill, Prompt) use
+// metadata.tag and are
 // written through POST /v0/apply.
 package resource
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,8 +31,10 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
+	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
 	pkgdb "github.com/agentregistry-dev/agentregistry/pkg/registry/database"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/v1alpha1store"
+	"github.com/agentregistry-dev/agentregistry/pkg/types"
 )
 
 // unescapePath URL-decodes a path segment captured by Huma. Resource
@@ -78,39 +82,53 @@ type Config struct {
 
 	// PostUpsert is optional; when set, the apply handler invokes it
 	// after a successful Upsert + read-back so the kind can drive
-	// post-persist reconciliation. Deployment uses this to call
-	// Coordinator.Apply, which dispatches to the platform
-	// adapter and patches status.
+	// post-persist reconciliation. Built-in Deployment adapter side effects
+	// are not wired through this hook; they are owned by the Deployment
+	// controller's asynchronous reconcile loop.
 	//
 	// Hook errors surface as 500 — the row is already persisted, so a
 	// failure here indicates degraded state the caller should retry.
 	//
-	// Known limitation (pre-Phase-2-KRT): Store.Upsert commits its own
-	// transaction before the hook fires, so a hook failure leaves the
-	// row persisted with stale Status (whatever the previous reconcile
-	// wrote). The caller sees a 500, but a follow-up GetLatest still
-	// returns the row.
+	// Known limitation: Store.Upsert commits its own transaction before the
+	// hook fires, so a hook failure leaves the row persisted with stale Status
+	// (whatever the previous reconcile wrote). The caller sees a 500, but a
+	// follow-up GetLatest still returns the row.
 	//
 	// The hook re-fires on every PUT — including identical-spec
 	// re-applies that are a no-op at the Store layer — because the
 	// handler unconditionally invokes PostUpsert after Upsert
 	// returns, without consulting the upsert change-status. This is
-	// the operator-friendly retry path: a transient platform-adapter
+	// the operator-friendly retry path: a transient runtime-adapter
 	// failure clears as soon as the operator re-applies (or a periodic
 	// CI re-apply succeeds), without forcing a spec bump.
 	//
-	// KRT will move this to an asynchronous reconcile loop with a
-	// proper Pending → Failed condition transition; the contract is
-	// pinned by TestResourceRegister_PostUpsertFailureLeavesPersistedRow.
+	// The generic hook failure contract is pinned by
+	// TestResourceRegister_PostUpsertFailureLeavesPersistedRow.
 	PostUpsert func(ctx context.Context, obj v1alpha1.Object) error
 
 	// PostDelete is optional; when set, the delete handler invokes it
 	// after Store.Delete (which sets DeletionTimestamp). The row still
 	// exists at this point — the soft-delete + GC pass owns hard
-	// removal. Deployment uses this hook to call
-	// Coordinator.Remove, which tears down runtime resources
-	// and writes the terminal Removed condition.
+	// removal. Built-in Deployment teardown is controller-owned and does not
+	// use this hook.
 	PostDelete func(ctx context.Context, obj v1alpha1.Object) error
+
+	// Prepare is optional; when set, the apply handler invokes it after
+	// validation (refs/registries) and before admission/Store.Upsert, so
+	// the kind can mutate the decoded object before it is persisted (e.g.
+	// strip sensitive spec fields). Runs on both the dedicated PUT
+	// route and the batch /v0/apply path. Hook errors short-circuit the
+	// write and surface to the caller.
+	Prepare func(ctx context.Context, obj v1alpha1.Object) error
+
+	// OnUpsertError compensates side effects performed by Prepare when the
+	// metadata upsert fails.
+	OnUpsertError func(ctx context.Context, obj v1alpha1.Object, cause error) error
+
+	// DeleteAdmission optionally owns the final delete after authz. Nil uses
+	// ProductionDeleteAdmission, which deletes from the configured Store and
+	// runs PostDelete.
+	DeleteAdmission types.DeleteAdmission
 
 	// InitialFinalizers, when non-nil, seeds finalizers atomically on create.
 	// Updates preserve existing finalizers.
@@ -153,6 +171,12 @@ type Config struct {
 	// new caller.
 	ListFilter func(ctx context.Context, in AuthorizeInput) (extraWhere string, extraArgs []any, err error)
 
+	// EnableOriginFilter exposes ?origin=managed|discovered on list routes
+	// for kinds that distinguish registry-managed rows from provider-discovered
+	// rows materialized into the same Store. Leave false for regular resource
+	// lists.
+	EnableOriginFilter bool
+
 	// IncludeTerminatingByDefault, when true, makes the list handler
 	// surface rows with deletion_timestamp set even if the caller
 	// hasn't passed ?includeTerminating=true. Used by kinds whose
@@ -183,10 +207,12 @@ type AuthorizeInput struct {
 	// Tag is populated for exact tagged content resource operations.
 	// Batch delete leaves Tag empty when deleting every tag for a name.
 	Tag string
-	// Object is non-nil only when Verb == "apply"; it carries the decoded
-	// request body post-validation-stamping (path identity already merged
-	// into metadata), so the hook can inspect labels / annotations / spec
-	// in authz decisions.
+	// Object carries the resource document for the hook to inspect: nil for
+	// "get" and "list", the decoded request body post-validation-stamping on
+	// "apply", and deleteOpts.PreDeleteObject on "delete".
+	// That delete value is nil unless DeleteAdmission or PostDelete is wired
+	// and is the caller's own document on the batch path, so a delete
+	// authorizer must re-read the stored document rather than trust it.
 	Object v1alpha1.Object
 }
 
@@ -237,20 +263,16 @@ type deleteInput struct {
 	Namespace string `query:"namespace" doc:"Namespace (internal; defaults to 'default')."`
 	Name      string `path:"name"`
 	Tag       string `path:"tag"`
-	// Force=true skips the kind's PostDelete reconciliation hook
-	// (e.g. provider teardown for Deployment) and only soft-deletes
-	// the row. Useful for orphaned records whose external state is
-	// already gone or unreachable.
-	Force bool `query:"force" doc:"Skip provider-specific teardown and only remove the registry record." default:"false"`
 }
 
 type deleteMutableInput struct {
 	Namespace string `query:"namespace" doc:"Namespace (internal; defaults to 'default')."`
 	Name      string `path:"name"`
-	Force     bool   `query:"force" doc:"Skip provider-specific teardown and only remove the registry record." default:"false"`
 }
 
-type listInput struct {
+// ListInput defines the common list query parameters used by Huma route inputs.
+// It is exported so Huma can reflect it when embedded by route-specific inputs.
+type ListInput struct {
 	// Namespace scopes the list. Empty / missing → "default";
 	// literal "all" → cross-namespace.
 	Namespace  string `query:"namespace" doc:"Namespace (defaults to 'default'; 'all' lists across all namespaces)."`
@@ -262,6 +284,16 @@ type listInput struct {
 	// IncludeTerminating surfaces soft-deleted rows (deletionTimestamp != nil)
 	// which are hidden by default.
 	IncludeTerminating bool `query:"includeTerminating" doc:"Include rows with a deletionTimestamp."`
+}
+
+type listInput = ListInput
+
+type listWithOriginInput struct {
+	ListInput
+
+	// Origin filters Deployment-like resources by their source. Empty includes
+	// both managed and persisted discovered rows where the route supports them.
+	Origin string `query:"origin" doc:"Deployment origin filter: managed or discovered."`
 }
 
 type bodyOutput[T v1alpha1.Object] struct {
@@ -302,28 +334,21 @@ func Register[T v1alpha1.Object](api huma.API, cfg Config, newObj func() T) {
 	itemTagPath := itemPath + "/{tag}"
 
 	// List: `/v0/{plural}?namespace=default` (or ?namespace=all).
-	huma.Register(api, huma.Operation{
+	listOperation := huma.Operation{
 		OperationID: "list-" + plural,
 		Method:      http.MethodGet,
 		Path:        listPath,
 		Summary:     fmt.Sprintf("List %s (scoped by ?namespace)", kind),
-	}, func(ctx context.Context, in *listInput) (*listOutput[T], error) {
-		ns := resolveNamespace(in.Namespace, true)
-		if cfg.Authorize != nil {
-			if err := cfg.Authorize(ctx, AuthorizeInput{Verb: "list", Kind: kind, Namespace: ns}); err != nil {
-				return nil, err
-			}
-		}
-		return runList(ctx, cfg, newObj, listParams{
-			Namespace:          ns,
-			Labels:             in.Labels,
-			Limit:              in.Limit,
-			Cursor:             in.Cursor,
-			Tag:                in.Tag,
-			LatestOnly:         in.LatestOnly,
-			IncludeTerminating: in.IncludeTerminating,
+	}
+	if cfg.EnableOriginFilter {
+		huma.Register(api, listOperation, func(ctx context.Context, in *listWithOriginInput) (*listOutput[T], error) {
+			return handleList(ctx, cfg, newObj, in.ListInput, in.Origin)
 		})
-	})
+	} else {
+		huma.Register(api, listOperation, func(ctx context.Context, in *listInput) (*listOutput[T], error) {
+			return handleList(ctx, cfg, newObj, *in, "")
+		})
+	}
 
 	// Get latest (name only; namespace via query).
 	huma.Register(api, huma.Operation{
@@ -425,17 +450,22 @@ func registerListTags[T v1alpha1.Object](api huma.API, cfg Config, newObj func()
 		if err != nil {
 			return nil, err
 		}
-		if cfg.Authorize != nil {
-			if err := cfg.Authorize(ctx, AuthorizeInput{Verb: "list", Kind: kind, Namespace: ns, Name: name}); err != nil {
-				return nil, err
-			}
-		}
 		rows, err := cfg.Store.ListTags(ctx, ns, name)
 		if err != nil {
 			return nil, huma.Error500InternalServerError("list tags "+kind, err)
 		}
 		items := make([]T, 0, len(rows))
 		for _, row := range rows {
+			// Each tag is its own object with its own labels, so the response holds the tags the caller may get.
+			if cfg.Authorize != nil {
+				err := cfg.Authorize(ctx, AuthorizeInput{Verb: "get", Kind: kind, Namespace: ns, Name: name, Tag: row.Metadata.Tag})
+				if isForbidden(err) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+			}
 			obj, err := v1alpha1.EnvelopeFromRaw(newObj, row, kind)
 			if err != nil {
 				return nil, huma.Error500InternalServerError("decode "+kind, err)
@@ -492,6 +522,8 @@ func registerApplyMutable[T v1alpha1.Object](api huma.API, cfg Config, newObj fu
 			RegistryValidator: cfg.RegistryValidator,
 			PostUpsert:        cfg.PostUpsert,
 			InitialFinalizers: cfg.InitialFinalizers,
+			Prepare:           cfg.Prepare,
+			OnUpsertError:     cfg.OnUpsertError,
 		}, false); ae != nil {
 			return nil, mapApplyErrorToHuma(ae, kind, ns, name, "")
 		}
@@ -538,7 +570,7 @@ func registerDelete[T v1alpha1.Object](api huma.API, cfg Config, newObj func() T
 			if err != nil {
 				return nil, err
 			}
-			return runDelete(ctx, cfg, newObj, kind, ns, name, tag, in.Force)
+			return runDelete(ctx, cfg, newObj, kind, ns, name, tag)
 		})
 		return
 	}
@@ -548,34 +580,34 @@ func registerDelete[T v1alpha1.Object](api huma.API, cfg Config, newObj func() T
 		if err != nil {
 			return nil, err
 		}
-		return runDeleteLatest(ctx, cfg, newObj, kind, ns, name, in.Force)
+		return runDeleteLatest(ctx, cfg, newObj, kind, ns, name)
 	})
 }
 
-func runDeleteLatest[T v1alpha1.Object](ctx context.Context, cfg Config, newObj func() T, kind, ns, name string, force bool) (*deleteOutput, error) {
-	// Use the terminating-aware lookup so a repeated DELETE on a row that's
-	// already mid-teardown stays idempotent. Without this the second call
-	// 404s the moment deletion_timestamp lands (GetLatest filters those
-	// out), which contradicts LIST for kinds that opt into
-	// IncludeTerminatingByDefault, and breaks scripts that retry DELETE
-	// expecting the same response shape. Store.Delete is already a no-op
-	// on terminating rows (see v1alpha1store.deleteMutable), and the
-	// PostDelete re-fire mirrors PostUpsert's operator-friendly retry path
-	// for transient platform-adapter failures.
-	row, err := cfg.Store.GetLatestIncludingTerminating(ctx, ns, name)
-	if err != nil {
-		return nil, mapNotFound(err, kind, ns, name, "")
-	}
-	obj, err := v1alpha1.EnvelopeFromRaw(newObj, row, kind)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("decode "+kind, err)
-	}
+func runDeleteLatest[T v1alpha1.Object](ctx context.Context, cfg Config, newObj func() T, kind, ns, name string) (*deleteOutput, error) {
 	dopts := deleteOpts{Authorize: cfg.Authorize}
-	if cfg.PostDelete != nil && !force {
+	if cfg.PostDelete != nil {
 		dopts.PostDelete = cfg.PostDelete
+	}
+	// Only load the object when a delete callback needs it. Otherwise
+	// deleteCore must authorize before store I/O, and deletion must not
+	// depend on decoding an unused spec.
+	if cfg.DeleteAdmission != nil || dopts.PostDelete != nil {
+		// Use the terminating-aware lookup so repeated DELETE stays idempotent.
+		// Store.Delete is a no-op on terminating rows, while PostDelete re-fires
+		// to allow retries after transient callback failures.
+		row, err := cfg.Store.GetLatestIncludingTerminating(ctx, ns, name)
+		if err != nil {
+			return nil, mapNotFound(err, kind, ns, name, "")
+		}
+		obj, err := v1alpha1.EnvelopeFromRaw(newObj, row, kind)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("decode "+kind, err)
+		}
 		dopts.PreDeleteObject = obj
 	}
-	if ae := deleteCore(ctx, cfg.Store, kind, ns, name, "", dopts); ae != nil {
+	dopts.DeleteAdmission = cfg.DeleteAdmission
+	if _, ae := deleteCore(ctx, cfg.Store, kind, ns, name, "", dopts, false); ae != nil {
 		return nil, mapApplyErrorToHuma(ae, kind, ns, name, "")
 	}
 	return &deleteOutput{}, nil
@@ -592,10 +624,9 @@ func getLatestForRead(ctx context.Context, cfg Config, ns, name string) (*v1alph
 	return cfg.Store.GetLatest(ctx, ns, name)
 }
 
-func runDelete[T v1alpha1.Object](ctx context.Context, cfg Config, newObj func() T, kind, ns, name, tag string, force bool) (*deleteOutput, error) {
+func runDelete[T v1alpha1.Object](ctx context.Context, cfg Config, newObj func() T, kind, ns, name, tag string) (*deleteOutput, error) {
 	var preDelete v1alpha1.Object
-	runHook := cfg.PostDelete != nil && !force
-	if runHook {
+	if cfg.PostDelete != nil {
 		row, err := cfg.Store.Get(ctx, ns, name, tag)
 		if err != nil {
 			return nil, mapNotFound(err, kind, ns, name, tag)
@@ -611,10 +642,11 @@ func runDelete[T v1alpha1.Object](ctx context.Context, cfg Config, newObj func()
 		Authorize:       cfg.Authorize,
 		PreDeleteObject: preDelete,
 	}
-	if runHook {
+	if cfg.PostDelete != nil {
 		dopts.PostDelete = cfg.PostDelete
 	}
-	if ae := deleteCore(ctx, cfg.Store, kind, ns, name, tag, dopts); ae != nil {
+	dopts.DeleteAdmission = cfg.DeleteAdmission
+	if _, ae := deleteCore(ctx, cfg.Store, kind, ns, name, tag, dopts, false); ae != nil {
 		return nil, mapApplyErrorToHuma(ae, kind, ns, name, tag)
 	}
 	return &deleteOutput{}, nil
@@ -626,8 +658,8 @@ func runDelete[T v1alpha1.Object](ctx context.Context, cfg Config, newObj func()
 // policy that used to be inlined in each closure.
 func mapApplyErrorToHuma(ae *applyError, kind, ns, name, tag string) error {
 	switch ae.Stage {
-	case stageAuth:
-		// Auth callbacks already return huma errors; propagate.
+	case stageAuth, stagePrepare, stageAdmission:
+		// Preserve the HTTP status chosen by these hooks.
 		return ae.Err
 	case stageValidation:
 		return huma.Error400BadRequest("validation: " + ae.Err.Error())
@@ -669,6 +701,28 @@ type listParams struct {
 	Tag                string
 	LatestOnly         bool
 	IncludeTerminating bool
+	Origin             string
+}
+
+func handleList[T v1alpha1.Object](
+	ctx context.Context, cfg Config, newObj func() T, in listInput, origin string,
+) (*listOutput[T], error) {
+	ns := resolveNamespace(in.Namespace, true)
+	if cfg.Authorize != nil {
+		if err := cfg.Authorize(ctx, AuthorizeInput{Verb: "list", Kind: cfg.Kind, Namespace: ns}); err != nil {
+			return nil, err
+		}
+	}
+	return runList(ctx, cfg, newObj, listParams{
+		Namespace:          ns,
+		Labels:             in.Labels,
+		Limit:              in.Limit,
+		Cursor:             in.Cursor,
+		Tag:                in.Tag,
+		LatestOnly:         in.LatestOnly,
+		IncludeTerminating: in.IncludeTerminating,
+		Origin:             origin,
+	})
 }
 
 // runList is the shared list body used by both the cross-namespace and
@@ -676,6 +730,12 @@ type listParams struct {
 func runList[T v1alpha1.Object](
 	ctx context.Context, cfg Config, newObj func() T, p listParams,
 ) (*listOutput[T], error) {
+	switch p.Origin {
+	case "", "managed", "discovered":
+	default:
+		return nil, huma.Error400BadRequest("invalid origin filter: expected managed or discovered")
+	}
+
 	opts := v1alpha1store.ListOpts{
 		Namespace:          p.Namespace,
 		Limit:              p.Limit,
@@ -699,6 +759,7 @@ func runList[T v1alpha1.Object](
 		opts.ExtraWhere = extra
 		opts.ExtraArgs = extraArgs
 	}
+	applyOriginFilter(&opts, p.Origin)
 	rows, nextCursor, err := cfg.Store.List(ctx, opts)
 	if err != nil {
 		if errors.Is(err, v1alpha1store.ErrInvalidCursor) {
@@ -718,6 +779,44 @@ func runList[T v1alpha1.Object](
 	out.Body.Items = items
 	out.Body.NextCursor = nextCursor
 	return out, nil
+}
+
+func applyOriginFilter(opts *v1alpha1store.ListOpts, origin string) {
+	if opts == nil {
+		return
+	}
+	var predicate string
+	switch origin {
+	case v1alpha1.DeploymentOriginManaged:
+		predicate = "NOT (annotations @> $%d::jsonb)"
+	case v1alpha1.DeploymentOriginDiscovered:
+		predicate = "annotations @> $%d::jsonb"
+	default:
+		return
+	}
+	originSelector, err := json.Marshal(map[string]string{
+		v1alpha1.DeploymentOriginAnnotation: v1alpha1.DeploymentOriginDiscovered,
+	})
+	if err != nil {
+		return
+	}
+	appendExtraWhere(opts, predicate, originSelector)
+}
+
+func appendExtraWhere(opts *v1alpha1store.ListOpts, predicateFormat string, arg any) {
+	opts.ExtraArgs = append(opts.ExtraArgs, arg)
+	predicate := fmt.Sprintf(predicateFormat, len(opts.ExtraArgs))
+	if opts.ExtraWhere == "" {
+		opts.ExtraWhere = predicate
+		return
+	}
+	opts.ExtraWhere = "(" + opts.ExtraWhere + ") AND (" + predicate + ")"
+}
+
+// isForbidden reports a denial, returned as the auth sentinel or a Huma 403, rather than a failure.
+func isForbidden(err error) bool {
+	var status huma.StatusError
+	return errors.Is(err, auth.ErrForbidden) || (errors.As(err, &status) && status.GetStatus() == http.StatusForbidden)
 }
 
 // mapNotFound converts a pkgdb.ErrNotFound error into a Huma 404 with a

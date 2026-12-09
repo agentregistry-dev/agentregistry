@@ -25,7 +25,6 @@ Thank you for your interest in contributing to arctl! This document provides gui
 ./setup.sh
 
 # Or manually:
-go mod download
 cd ui && npm install && cd ..
 make build
 ```
@@ -89,10 +88,10 @@ make build
 
 ```bash
 # Format code
-gofmt -w .
+make fmt
 
 # Run linter
-golangci-lint run
+make lint
 ```
 
 ### TypeScript/React
@@ -273,18 +272,9 @@ refactor(db): simplify query methods
 
 ## Building for Release
 
-```bash
-# Full clean build
-make all
-
-# Test the binary
-./bin/arctl version
-./bin/arctl ui
-
-# Create release
-git tag -a v1.0.0 -m "Release v1.0.0"
-git push origin v1.0.0
-```
+Maintainers should follow the complete [release process](docs/releasing.md).
+Releases are built and published by GitHub Actions from an annotated SemVer
+tag on `main`.
 
 ## Common Issues
 
@@ -292,7 +282,6 @@ git push origin v1.0.0
 
 ```bash
 go mod tidy
-go mod download
 ```
 
 ### UI Build Failures
@@ -328,4 +317,3 @@ make build-cli
 
 
 Thank you for contributing! 🎉
-

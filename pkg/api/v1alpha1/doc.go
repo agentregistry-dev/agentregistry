@@ -1,7 +1,7 @@
 // Package v1alpha1 defines the Kubernetes-style API types for all agentregistry
 // resources.
 //
-// Every resource — Agent, MCPServer, Skill, Prompt, Deployment, Runtime —
+// Every resource — Agent, MCPServer, Skill, Prompt, Deployment, Runtime, Model —
 // uses the same envelope: apiVersion + kind + metadata + spec + status.
 // These types are the single wire/storage/API contract propagating from a YAML
 // manifest through the HTTP handler, Go client, service layer, and database
@@ -15,8 +15,6 @@
 package v1alpha1
 
 import (
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 )
@@ -29,25 +27,13 @@ const (
 	KindAgent      = "Agent"
 	KindMCPServer  = "MCPServer"
 	KindSkill      = "Skill"
+	KindPlugin     = "Plugin"
 	KindPrompt     = "Prompt"
 	KindDeployment = "Deployment"
 	KindRuntime    = "Runtime"
+	KindModel      = "Model"
+	KindSecret     = "Secret"
 )
-
-// BuiltinKinds is the stable ordered list of Kind names this package
-// defines. Iteration order is deterministic; callers building parallel
-// structures (table maps, route registrations, etc.) should range over
-// this slice so they stay aligned as kinds are added. Extension
-// kinds registered via Scheme.Register are NOT included here — those
-// consumers bring their own list.
-var BuiltinKinds = []string{
-	KindAgent,
-	KindMCPServer,
-	KindSkill,
-	KindPrompt,
-	KindRuntime,
-	KindDeployment,
-}
 
 var (
 	pluralOverridesMu sync.RWMutex
@@ -58,23 +44,7 @@ var (
 // resource handlers. It is intended for downstream kinds whose plural does not
 // match the default strings.ToLower(kind)+"s" convention.
 func RegisterPlural(kind, plural string) error {
-	kind = strings.TrimSpace(kind)
-	plural = strings.TrimSpace(plural)
-	if kind == "" {
-		return errors.New("v1alpha1: cannot register plural for empty kind")
-	}
-	if plural == "" {
-		return fmt.Errorf("v1alpha1: cannot register empty plural for kind %q", kind)
-	}
-
-	key := strings.ToLower(kind)
-	pluralOverridesMu.Lock()
-	defer pluralOverridesMu.Unlock()
-	if existing, ok := pluralOverrides[key]; ok && existing != plural {
-		return fmt.Errorf("v1alpha1: plural for kind %q already registered as %q", kind, existing)
-	}
-	pluralOverrides[key] = plural
-	return nil
+	return DefaultKindRegistry.UpdatePlural(kind, plural)
 }
 
 // MustRegisterPlural is RegisterPlural that panics on error. Use at init.
@@ -89,11 +59,14 @@ func MustRegisterPlural(kind, plural string) {
 // handler uses when cfg.PluralKind is empty: ToLower(kind) + "s". Downstream
 // builds can override irregular plurals with RegisterPlural.
 func PluralFor(kind string) string {
+	if descriptor, ok := KindDescriptorFor(kind); ok && descriptor.Plural != "" {
+		return descriptor.Plural
+	}
 	pluralOverridesMu.RLock()
 	plural, ok := pluralOverrides[strings.ToLower(kind)]
 	pluralOverridesMu.RUnlock()
 	if ok {
 		return plural
 	}
-	return strings.ToLower(kind) + "s"
+	return defaultRoutePlural(kind)
 }

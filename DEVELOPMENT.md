@@ -38,8 +38,6 @@ make install-agentregistry BUILD=false
 
 `install-agentregistry` automatically runs `charts-generate` first (see [Helm Chart Generation](#helm-chart-generation) below), so `Chart.yaml` is always up to date before deploying.
 
-On subsequent runs, `install-agentregistry` reuses the `jwtPrivateKey` already stored in the cluster secret so tokens remain valid across redeploys.
-
 ### Accessing the services
 
 ```bash
@@ -58,7 +56,7 @@ psql -h localhost -U agentregistry -d agentregistry
 make delete-kind-cluster
 ```
 
-See [`scripts/kind/README.md`](scripts/kind/README.md) for more detail on configuration, troubleshooting, and overriding defaults.
+See [`hack/kind/README.md`](hack/kind/README.md) for more detail on configuration, troubleshooting, and overriding defaults.
 
 ---
 
@@ -86,6 +84,10 @@ Because `charts/agentregistry/Chart.yaml` is gitignored, some editors may flag i
 
 ### Helm release pipeline
 
+For the complete project release procedure, including container images, CLI
+binaries, the Helm chart, and verification, see
+[Releasing AgentRegistry](docs/releasing.md).
+
 The full release pipeline is encapsulated in a single target:
 
 ```bash
@@ -100,17 +102,25 @@ This runs in order: `charts-test` → `charts-push` (lint → package → push) 
 ## Local Docker Compose Environment
 
 ```bash
-make run   # starts registry server + daemon via docker-compose
-make down  # stops everything
+make run-docker  # builds and starts the local Compose stack
+make down        # stops the stack and preserves data
 ```
 
 The UI is available at `http://localhost:12121`.
+
+The Compose definition is checked in at
+[`docker/docker-compose.yml`](docker/docker-compose.yml). AgentRegistry does
+not manage this process through `arctl`; use Docker Compose directly when you
+need custom lifecycle or environment settings.
+
+The default development environment is Kubernetes. Run `make run` to create a
+Kind cluster and install AgentRegistry with Helm.
 
 ---
 
 # Architecture Overview
 
-**Tech stack:** Go 1.25+ · PostgreSQL (pgx) · [Huma](https://huma.rocks/) (OpenAPI) · [Cobra](https://cobra.dev/) (CLI) · Next.js 14 (App Router) · Tailwind CSS · shadcn/ui
+**Tech stack:** Go 1.26+ · PostgreSQL (pgx) · [Huma](https://huma.rocks/) (OpenAPI) · [Cobra](https://cobra.dev/) (CLI) · Next.js 14 (App Router) · Tailwind CSS · shadcn/ui
 
 For a detailed breakdown of layers, conventions, and contribution guidelines see [`AGENTS.md`](AGENTS.md).
 
@@ -137,4 +147,3 @@ make build-ui
 - [Next.js Documentation](https://nextjs.org/docs)
 - [shadcn/ui Components](https://ui.shadcn.com/)
 - [MCP Protocol Specification](https://spec.modelcontextprotocol.io/)
-

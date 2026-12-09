@@ -16,6 +16,12 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-agentregistry
 
+  - it: is created in the release namespace
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+
   - it: has standard labels
     asserts:
       - isSubset:
@@ -39,16 +45,6 @@ tests:
             name: http
             port: 12121
             targetPort: 8080
-            protocol: TCP
-
-  - it: exposes grpc port 21212
-    asserts:
-      - contains:
-          path: spec.ports
-          content:
-            name: grpc
-            port: 21212
-            targetPort: 21212
             protocol: TCP
 
   - it: exposes mcp port 31313

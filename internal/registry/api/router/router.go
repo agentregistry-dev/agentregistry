@@ -5,19 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
-	arv0 "github.com/agentregistry-dev/agentregistry/pkg/api/v0"
-	"github.com/agentregistry-dev/agentregistry/pkg/logging"
-	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	mcpregistrycompat "github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/mcpregistry"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/config"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/telemetry"
+	arv0 "github.com/agentregistry-dev/agentregistry/pkg/api/v0"
+	"github.com/agentregistry-dev/agentregistry/pkg/logging"
+	"github.com/agentregistry-dev/agentregistry/pkg/registry/auth"
 )
 
 // Middleware configuration options
@@ -142,22 +144,33 @@ func NewHumaAPI(
 	uiHandler http.Handler,
 	authnProvider auth.AuthnProvider,
 	routeOpts *RouteOptions,
+	schemaNamer func(reflect.Type, string) string,
 ) (huma.API, error) {
 	// Create Huma API configuration
 	humaConfig := huma.DefaultConfig("Official MCP Registry", "1.0.0")
 	humaConfig.Info.Description = "A community driven registry service for Model Context Protocol (MCP) servers.\n\n[GitHub repository](https://github.com/modelcontextprotocol/registry) | [Documentation](https://github.com/modelcontextprotocol/registry/tree/main/docs)"
 	// Disable $schema property in responses: https://github.com/danielgtaylor/huma/issues/230
 	humaConfig.CreateHooks = []func(huma.Config) huma.Config{}
+	if schemaNamer != nil {
+		humaConfig.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", schemaNamer)
+	}
 
 	// Create a new API using humago adapter for standard library
 	api := humago.New(mux, humaConfig)
 
 	// Add authn middleware if configured
 	if authnProvider != nil {
-		api.UseMiddleware(auth.AuthnMiddleware(authnProvider,
-			// don't authenticate on public paths
-			auth.WithSkipPaths("/health", "/metrics", "/ping", "/docs", "/version")),
-		)
+		middlewareOpts := []auth.MiddlewareOption{
+			// don't authenticate on public paths which require no authorization
+			auth.WithSkipPaths("/health", "/metrics", "/ping", "/docs", "/version"),
+		}
+		if cfg.MCPRegistryCompatEnabled {
+			// The /v0.1 compatibility API is a public catalogue that still goes through authorization:
+			// anonymous requests carry a PublicSession for the hooks, and credentialed ones authenticate.
+			middlewareOpts = append(middlewareOpts, auth.WithPublicPaths(
+				mcpregistrycompat.BasePath(cfg.MCPRegistryCompatPathPrefix)+"/"))
+		}
+		api.UseMiddleware(auth.AuthnMiddleware(authnProvider, middlewareOpts...))
 	}
 
 	// Add OpenAPI tag metadata with descriptions
@@ -181,10 +194,6 @@ func NewHumaAPI(
 		{
 			Name:        "publish",
 			Description: "Operations for publishing MCP servers to the registry",
-		},
-		{
-			Name:        "auth",
-			Description: "Authentication operations for obtaining tokens to publish servers",
 		},
 		{
 			Name:        "health",
@@ -222,6 +231,7 @@ func NewHumaAPI(
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			// Check if this is an API route - if so, return 404
 			if strings.HasPrefix(r.URL.Path, "/v0/") ||
+				strings.HasPrefix(r.URL.Path, "/v0.1/") ||
 				r.URL.Path == "/health" ||
 				r.URL.Path == "/ping" ||
 				r.URL.Path == "/metrics" ||

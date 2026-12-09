@@ -3,7 +3,6 @@
 package crud_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -13,11 +12,11 @@ import (
 
 	"github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/v0/crud"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/api/handlers/v0/deploymentlogs"
+	"github.com/agentregistry-dev/agentregistry/internal/registry/controller"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/database"
 	"github.com/agentregistry-dev/agentregistry/internal/registry/runtimes/noop"
 	deploymentsvc "github.com/agentregistry-dev/agentregistry/internal/registry/service/deployment"
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
-	pkgdb "github.com/agentregistry-dev/agentregistry/pkg/registry/database"
 	"github.com/agentregistry-dev/agentregistry/pkg/registry/v1alpha1store"
 	"github.com/agentregistry-dev/agentregistry/pkg/types"
 )
@@ -28,7 +27,7 @@ import (
 func seedDeploymentFixtures(t *testing.T) (humatest.TestAPI, map[string]*v1alpha1store.Store) {
 	t.Helper()
 	pool := v1alpha1store.NewTestPool(t)
-	stores := v1alpha1store.NewStores(pool)
+	stores := v1alpha1store.NewStores(pool, v1alpha1store.TestSchemaRegistry())
 	ctx := t.Context()
 
 	_, err := stores[v1alpha1.KindMCPServer].Upsert(ctx, &v1alpha1.MCPServer{
@@ -37,9 +36,12 @@ func seedDeploymentFixtures(t *testing.T) (humatest.TestAPI, map[string]*v1alpha
 			Description: "noop server",
 			Source: &v1alpha1.MCPServerSource{
 				Package: &v1alpha1.MCPPackage{
-					RegistryType: v1alpha1.RegistryTypeOCI,
-					Identifier:   "ghcr.io/example/weather:1.0.0",
-					Transport:    v1alpha1.MCPTransport{Type: "stdio"},
+					Origin: v1alpha1.MCPPackageOrigin{
+						Type:       v1alpha1.MCPPackageOriginTypeOCI,
+						Identifier: "ghcr.io/example/weather:1.0.0",
+						OCI:        &v1alpha1.MCPPackageOriginOCI{ServerName: "weather"},
+					},
+					Transport: v1alpha1.MCPTransport{Type: "stdio"},
 				},
 			},
 		},
@@ -52,8 +54,7 @@ func seedDeploymentFixtures(t *testing.T) (humatest.TestAPI, map[string]*v1alpha
 	})
 	require.NoError(t, err)
 
-	coord := deploymentsvc.NewCoordinator(deploymentsvc.Dependencies{
-		Stores:   stores,
+	resolver := deploymentsvc.NewAdapterResolver(deploymentsvc.ResolverDependencies{
 		Adapters: map[string]types.DeploymentAdapter{noop.RuntimeType: noop.New()},
 		Getter:   database.NewGetter(stores),
 	})
@@ -64,27 +65,23 @@ func seedDeploymentFixtures(t *testing.T) (humatest.TestAPI, map[string]*v1alpha
 		database.NewResolver(stores),
 		nil, // registryValidator
 		crud.PerKindHooks{
-			PostUpserts: map[string]func(context.Context, v1alpha1.Object) error{
-				v1alpha1.KindDeployment: func(ctx context.Context, obj v1alpha1.Object) error {
-					return coord.Apply(ctx, obj.(*v1alpha1.Deployment))
-				},
-			},
-			PostDeletes: map[string]func(context.Context, v1alpha1.Object) error{
-				v1alpha1.KindDeployment: func(ctx context.Context, obj v1alpha1.Object) error {
-					return coord.Remove(ctx, obj.(*v1alpha1.Deployment))
+			InitialFinalizers: map[string]func(v1alpha1.Object) []string{
+				v1alpha1.KindDeployment: func(v1alpha1.Object) []string {
+					return []string{controller.DeploymentControllerFinalizer}
 				},
 			},
 		},
+		nil,
 	)
 	deploymentlogs.Register(api, deploymentlogs.Config{
 		BasePrefix:  "/v0",
 		Store:       stores[v1alpha1.KindDeployment],
-		Coordinator: coord,
+		LogResolver: resolver,
 	})
 	return api, stores
 }
 
-func TestDeploymentPut_TriggersAdapterApply(t *testing.T) {
+func TestDeploymentPut_PersistsWithoutSynchronousAdapterApply(t *testing.T) {
 	api, stores := seedDeploymentFixtures(t)
 
 	body := v1alpha1.Deployment{
@@ -99,24 +96,20 @@ func TestDeploymentPut_TriggersAdapterApply(t *testing.T) {
 	resp := api.Put("/v0/deployments/weather-noop", body)
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 
-	// Response should reflect the PostUpsert status writes.
+	// Adapter status is no longer written during the API call; the
+	// Deployment controller patches it asynchronously.
 	var got v1alpha1.Deployment
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &got))
-	require.NotEmpty(t, got.Status.Conditions, "expected status conditions from coordinator.Apply")
+	require.Empty(t, got.Status.Conditions, "adapter status is written asynchronously by the Deployment controller")
 
-	// Row in DB: status JSONB carries the Ready condition.
 	raw, err := stores[v1alpha1.KindDeployment].Get(t.Context(), "default", "weather-noop", "")
 	require.NoError(t, err)
-	// RawObject.Status is opaque bytes at the envelope layer; decode
-	// with the Status storage codec to inspect conditions.
 	var status v1alpha1.Status
 	require.NoError(t, v1alpha1.UnmarshalStatusFromStorage(raw.Status, &status))
-	ready := status.GetCondition("Ready")
-	require.NotNil(t, ready, "noop.Apply should have written Ready condition")
-	require.Equal(t, v1alpha1.ConditionTrue, ready.Status)
+	require.Nil(t, status.GetCondition("Ready"))
 }
 
-func TestDeploymentDelete_TriggersAdapterRemove(t *testing.T) {
+func TestDeploymentDelete_LeavesTerminatingRowForControllerRemove(t *testing.T) {
 	api, stores := seedDeploymentFixtures(t)
 
 	body := v1alpha1.Deployment{
@@ -134,13 +127,9 @@ func TestDeploymentDelete_TriggersAdapterRemove(t *testing.T) {
 	delResp := api.Delete("/v0/deployments/weather-noop")
 	require.Equal(t, http.StatusNoContent, delResp.Code, delResp.Body.String())
 
-	// Deployment carries no finalizers, so DELETE hard-deletes the row
-	// after Coordinator.Remove fires the adapter teardown. Re-apply
-	// with the same identity then succeeds without an ErrTerminating
-	// race — see commit fixing josh-pritchard's PR #455 report
-	// "Soft-delete blocks re-apply for every v1alpha1 kind."
-	_, err := stores[v1alpha1.KindDeployment].Get(t.Context(), "default", "weather-noop", "")
-	require.ErrorIs(t, err, pkgdb.ErrNotFound, "finalizer-free row must hard-delete")
+	raw, err := stores[v1alpha1.KindDeployment].GetLatestIncludingTerminating(t.Context(), "default", "weather-noop")
+	require.NoError(t, err)
+	require.NotNil(t, raw.Metadata.DeletionTimestamp)
 }
 
 func TestDeploymentLogs_EmptyForNoopAdapter(t *testing.T) {

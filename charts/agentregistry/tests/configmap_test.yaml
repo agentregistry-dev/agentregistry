@@ -16,6 +16,12 @@ tests:
           path: metadata.name
           value: RELEASE-NAME-agentregistry-config
 
+  - it: is created in the release namespace
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+
   - it: has standard labels
     asserts:
       - isSubset:
@@ -30,12 +36,6 @@ tests:
       - equal:
           path: data.AGENT_REGISTRY_SERVER_ADDRESS
           value: ":8080"
-
-  - it: sets AGENT_REGISTRY_AGENT_GATEWAY_PORT
-    asserts:
-      - equal:
-          path: data.AGENT_REGISTRY_AGENT_GATEWAY_PORT
-          value: "21212"
 
   - it: sets AGENT_REGISTRY_MCP_PORT
     asserts:

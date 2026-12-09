@@ -59,13 +59,13 @@ agentregistry is a centralized registry for securely curating, discovering, depl
 
 ### Background
 
-The rapid growth of AI agents, MCP servers, and skills has created a fragmented ecosystem with no standardized way to discover, curate, validate, or govern agentic infrastructure. Organizations face challenges such as no centralized source of truth for AI artifacts, lack of governance controls over which AI tools are approved for company-wide use, difficulty deploying and managing AI artifacts consistently across multiple environments, and absence of metadata enrichment, scoring, or validation pipelines for agentic components. agentregistry addresses these gaps by providing a centralized, secure registry where teams can publish, discover, curate, and deploy AI artifacts with confidence.
+The rapid growth of AI agents, MCP servers, and skills has created a fragmented ecosystem with no standardized way to discover, curate, validate, or govern agentic infrastructure. Organizations face challenges such as no centralized source of truth for AI artifacts, lack of governance controls over which AI tools are approved for company-wide use, and difficulty deploying and managing AI artifacts consistently across multiple environments. agentregistry addresses these gaps by providing a centralized, secure registry where teams can publish, discover, curate, and deploy AI artifacts with confidence.
 
 ### Actors
 
 **Registry Server**: The core Go service exposing the REST API for artifact management. Stores metadata in PostgreSQL. Handles authentication, authorization, artifact lifecycle, and deployment orchestration.
 
-**CLI (arctl)**: A Go-based command-line interface that communicates with the registry server over HTTP. Supports artifact discovery, publishing, deployment, and configuration of AI-powered IDEs. Manages local daemon lifecycle explicitly via `arctl daemon start`, `arctl daemon stop`, and `arctl daemon status`.
+**CLI (arctl)**: A Go-based command-line interface that communicates with the registry server over HTTP. Supports artifact discovery, publishing, deployment, and configuration of AI-powered IDEs. Registry process lifecycle is managed independently through Docker Compose or Kubernetes.
 
 **Web UI**: A TypeScript/React (Next.js 14) frontend served by the registry server. Provides a visual interface for browsing, managing, and publishing artifacts. Accessible at port 12121.
 
@@ -75,20 +75,20 @@ The rapid growth of AI agents, MCP servers, and skills has created a fragmented 
 
 ### Actions
 
-**Artifact Ingestion and Curation**: Operators import MCP servers, agents, and skills from external registries or sources. Ingested artifacts are automatically validated and scored to provide trustworthiness signals. Operators control which artifacts are approved before developers can consume them.
+**Artifact Publishing and Curation**: Operators publish MCP servers, agents, and skills into a central catalog. Operators control which artifacts are approved before developers can consume them.
 
 **Artifact Discovery and Consumption**: Developers discover pre-approved artifacts through the CLI or web UI. Artifacts can be pulled, configured, and integrated directly into AI-powered IDEs (Claude Code, Cursor, VS Code).
 
 **Deployment to Kubernetes**: The registry server deploys MCP servers and agents to Kubernetes clusters using the kagent.dev CRDs. This involves creating and managing deployments, services, secrets, and configmaps. RBAC permissions are enforced through Kubernetes ClusterRoles or namespace-scoped Roles.
 
-**API Authentication and Authorization**: The registry server authenticates API requests using JWT tokens signed with Ed25519 cryptography. Authorization is enforced per-request through a dedicated AuthzProvider interface with resource-pattern matching and action-based permissions (read, publish, edit, delete, deploy).
+**API Authentication and Authorization**: The default configuration is permissive and does not provide an authenticated security boundary. AuthnProvider and AuthzProvider interfaces allow integrators to enforce identity and resource-level access policies.
 
 ### Goals
 
 - **Centralized Trusted Registry**: Provide a single source of truth for AI artifacts (MCP servers, agents, skills) that organizations can trust and govern.
-- **Governance and Curation**: Enable operators to control which artifacts are approved, scored, validated, and available to developers before consumption.
+- **Governance and Curation**: Enable operators to control which artifacts are approved, validated, and available to developers before consumption.
 - **Cloud-Native Deployment**: Deliver a Kubernetes-native deployment model via Helm charts with secure defaults, enabling registry operation on-premises, in the cloud, or at the edge.
-- **Secure Artifact Lifecycle**: Maintain end-to-end audit and control over artifact ingestion, curation, publishing, and deployment.
+- **Secure Artifact Lifecycle**: Maintain end-to-end audit and control over artifact publishing, curation, and deployment.
 
 ### Non-goals
 
@@ -108,15 +108,15 @@ This document provides the CNCF TAG-Security with an initial understanding of ag
 
 ### Critical
 
-- **JWT Authentication with Ed25519**: The registry server authenticates API requests using JWT tokens signed with Ed25519 cryptography. Tokens have a 5-minute expiration window to limit the blast radius of token compromise. The signing key is configured at deploy time via the `config.jwtPrivateKey` Helm value or a Kubernetes Secret referenced by `config.existingSecret`.
+- **Pluggable Authentication and Authorization**: The server provides AuthnProvider and AuthzProvider extension points. By default, authentication middleware is disabled and authorization is permissive, so the server does not provide an authenticated security boundary.
 
-- **OIDC Integration**: The registry supports external identity federation through OpenID Connect (OIDC), allowing organizations to integrate their existing identity providers (GitHub OIDC, generic OIDC). Role-based permissions can be mapped from OIDC claims.
+- **External Identity Integration**: Integrators can supply standards-based authentication such as OIDC through the provider interfaces. No identity provider integration is bundled with the server.
 
 - **Kubernetes RBAC**: The Helm chart deploys a ClusterRole (or namespace-scoped Roles when `rbac.watchedNamespaces` is configured) that grants only the permissions necessary for the registry's core function of managing MCP server deployments. RBAC is enabled by default.
 
 - **Pod Security Context**: All containers run with hardened security defaults: non-root user (UID/GID 1001), read-only root filesystem, all Linux capabilities dropped, privilege escalation disabled, and RuntimeDefault seccomp profile. These are enabled by default in the Helm chart.
 
-- **Secret Management**: Integrates with Kubernetes secret management for storing sensitive data like JWT signing keys, database credentials, and deployment configuration. Supports external secret references (`existingSecret`, `global.existingSecret`) for integration with secret management tools (e.g., External Secrets Operator, Vault).
+- **Secret Management**: Integrates with Kubernetes Secrets for database credentials and deployment configuration. External PostgreSQL connection strings can be sourced from an existing Secret for integration with secret management tools such as External Secrets Operator or Vault.
 
 ### Security Relevant
 
@@ -124,9 +124,9 @@ This document provides the CNCF TAG-Security with an initial understanding of ag
 
 - **Authorization with Resource Pattern Matching**: The AuthzProvider interface enforces per-request authorization checks against the caller's permission set, supporting exact match, prefix match (with wildcard), and global resource patterns.
 
-- **Artifact Scoring and Validation**: Ingested artifacts are automatically scored and validated using the OSSF Scorecard library, enriching metadata with trustworthiness and dependency health signals.
+- **Artifact Validation**: Published artifacts can be validated before they are made available to developers.
 
-- **Container Image Security**: Production images are built using multi-stage Docker builds, with Alpine Linux used for builder stages and `ubuntu:22.04` as the final runtime base image to reduce the attack surface. Go binaries are stripped of debug symbols (`-s -w` flags). Images are published to `ghcr.io` with multi-platform support (linux/amd64, linux/arm64).
+- **Container Image Security**: Production images are built using multi-stage Docker builds, with Alpine Linux used for builder stages and `cgr.dev/chainguard/static` as the final runtime base image to reduce the attack surface. Go binaries are stripped of debug symbols (`-s -w` flags). Images are published to `ghcr.io` with multi-platform support (linux/amd64, linux/arm64).
 
 - **Namespace Denylist**: A namespace blocking mechanism prevents abuse by denying operations on restricted namespaces.
 
@@ -163,7 +163,7 @@ In the future, agentregistry intends to build and maintain compliance with sever
 - **Automated Testing**: Comprehensive test suite including unit tests, integration tests, and Helm chart tests. Tests are automatically run on all pull requests via GitHub Actions and must pass before merging.
 - **Static Code Analysis**: golangci-lint v2.8.0 runs on every push and pull request with a comprehensive linter configuration including security-relevant analyzers (staticcheck, govet, depguard with restricted import paths). Frontend code is linted via ESLint.
 - **Dependency Management**: Go dependencies are tracked via `go.mod` and `go.sum` with checksum verification against the Go module proxy and checksum database. Frontend dependencies are managed via npm with `package-lock.json`.
-- **Code Generation Verification**: A dedicated CI workflow (`verify.yml`) ensures that generated code is up to date and has not been manually modified, preventing drift between generated and committed code.
+- **Code Generation Verification**: A dedicated CI workflow (`verify.yaml`) ensures that generated code is up to date and has not been manually modified, preventing drift between generated and committed code.
 - **Release Integrity**: Release artifacts (CLI binaries, Helm charts) include checksums published alongside the GitHub Release. Multi-platform Docker images are built using Docker Buildx with pinned action versions.
 
 ### Communication Channels
@@ -185,7 +185,6 @@ agentregistry operates within the cloud-native ecosystem as a Kubernetes-native 
 - **MCP Ecosystem**: Core alignment with the Model Context Protocol (MCP) specification for AI tool interoperability, supporting MCP servers, agents, and skills as first-class artifacts.
 - **PostgreSQL**: Metadata persistence.
 - **Docker / OCI**: Container image format for artifact packaging and distribution.
-- **OSSF Scorecard**: Integrated for dependency health evaluation of ingested artifacts.
 - **CI/CD Tooling**: The `arctl` CLI can be embedded in CI/CD pipelines for artifact publishing workflows.
 
 ## Security Issue Resolution
@@ -203,12 +202,12 @@ See the [incident response](https://github.com/agentregistry-dev/community/blob/
 ### Known Issues Over Time
 
 As of the time of this assessment, no critical security vulnerabilities have been publicly reported or discovered in agentregistry. The following areas have been identified as requiring hardening before production use:
-- JWT signing key rotation is not automated; operators must manually rotate keys.
+- **Authentication model**: The default configuration is unauthenticated and permissive. Further investment is needed to provide standards-based authentication, secure-by-default behavior, and an explicit anonymous mode. Until then, operators that require an authenticated security boundary must configure an authentication provider or place the service behind a trusted access layer.
 - No automated dependency vulnerability scanning (govulncheck, Trivy, Dependabot) is currently integrated into CI.
 
 ### Open SSF Best Practices
 
-agentregistry is working toward OpenSSF Best Practices certification. The project incorporates the OSSF Scorecard library for evaluating the dependency health of ingested artifacts.
+agentregistry is working toward OpenSSF Best Practices certification.
 
 ### Case Studies
 
@@ -218,4 +217,4 @@ No case studies are available at this time. The project is at an early stage (v0
 
 - **kagent**: A Kubernetes-native AI agent platform. agentregistry uses kagent's CRDs (`kagent.dev` API group) for deploying agents and MCP servers to Kubernetes clusters.
 - **agentgateway (agentgateway)**: A Linux Foundation project that acts as a reverse proxy providing a unified MCP endpoint. agentregistry integrates with agentgateway as an optional data plane component.
-- **MCP Registries**: While other MCP server registries exist, agentregistry differentiates through its governance-first approach with operator-controlled curation, scoring, and deployment lifecycle management.
+- **MCP Registries**: While other MCP server registries exist, agentregistry differentiates through its governance-first approach with operator-controlled curation and deployment lifecycle management.

@@ -19,7 +19,6 @@ import (
 
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
 	pkgdb "github.com/agentregistry-dev/agentregistry/pkg/registry/database"
-	"github.com/agentregistry-dev/agentregistry/pkg/types"
 )
 
 // StoreBehavior names the private persistence behavior used below the single
@@ -61,61 +60,63 @@ const (
 // caller explicitly includes terminating rows. PurgeFinalized removes
 // terminating mutable rows after finalizers are empty.
 type Store struct {
-	pool     *pgxpool.Pool
-	table    string
-	behavior StoreBehavior
-	kind     string
-	auditor  types.Auditor
+	pool *pgxpool.Pool
+	// table is the unqualified table name (e.g. "agents") — the identity
+	// used for the advisory-lock key and audit events.
+	table string
+	// qualified is the schema-qualified, quoted table reference used in
+	// every SQL statement (e.g. `"agentregistry"."agents"`). Queries name
+	// the schema explicitly rather than relying on search_path, so the
+	// Store is correct even on a connection whose search_path points at a
+	// different schema (e.g. an extension's).
+	qualified    string
+	behavior     StoreBehavior
+	internalMeta bool
 }
 
-// StoreOption configures an optional Store behaviour at construction
-// time. Options compose; later options override earlier ones for the
-// same field.
+// StoreOption configures optional Store capabilities.
 type StoreOption func(*Store)
 
-// WithAuditor plugs a types.Auditor into the Store so every state
-// change the Store considers significant fires the matching audit
-// event after the underlying transaction commits. Default is
-// types.NoopAuditor.
-func WithAuditor(a types.Auditor) StoreOption {
-	return func(s *Store) {
-		if a != nil {
-			s.auditor = a
-		}
+// WithInternalMeta enables persistence of the internal_meta column.
+func WithInternalMeta() StoreOption {
+	return func(store *Store) {
+		store.internalMeta = true
 	}
 }
 
-// WithKind tags a Store with the canonical v1alpha1 Kind name (e.g.
-// v1alpha1.KindAgent) so audit events can name the kind without the
-// caller having to set obj.TypeMeta. NewStores sets this for every
-// kind; ad-hoc constructors leave it empty unless the caller passes
-// WithKind explicitly. When unset, the Store falls back to the Kind
-// carried on the inbound object (if any).
-func WithKind(kind string) StoreOption {
-	return func(s *Store) { s.kind = kind }
+// Behavior reports which private persistence behavior this Store uses. Generic
+// controller/read-model code uses it to interpret ResourceRef tag semantics
+// without maintaining its own per-kind switch.
+func (s *Store) Behavior() StoreBehavior {
+	if s == nil {
+		return ""
+	}
+	return s.behavior
 }
 
 // NewStore constructs a tagged-artifact Store bound to a single table
-// (e.g. "v1alpha1.agents"). The table must exist in the schema; NewStore
-// does not validate it.
+// (e.g. "agents") in schema. The table must exist; NewStore does not
+// validate it. Queries qualify the table with schema explicitly, so the
+// Store does not depend on the connection's search_path.
 //
 // For mutable object tables, use NewMutableObjectStore.
-func NewStore(pool *pgxpool.Pool, table string, opts ...StoreOption) *Store {
-	s := &Store{pool: pool, table: table, behavior: TaggedArtifactStore, auditor: types.NoopAuditor}
-	for _, opt := range opts {
-		opt(s)
-	}
-	return s
+func NewStore(pool *pgxpool.Pool, schema pkgdb.Schema, table string) *Store {
+	return &Store{pool: pool, table: table, qualified: schema.Qualify(table), behavior: TaggedArtifactStore}
 }
 
 // NewMutableObjectStore constructs a mutable-object Store for tables keyed by
-// namespace/name.
-func NewMutableObjectStore(pool *pgxpool.Pool, table string, opts ...StoreOption) *Store {
-	s := &Store{pool: pool, table: table, behavior: MutableObjectStore, auditor: types.NoopAuditor}
-	for _, opt := range opts {
-		opt(s)
+// namespace/name in schema.
+func NewMutableObjectStore(pool *pgxpool.Pool, schema pkgdb.Schema, table string, options ...StoreOption) *Store {
+	store := &Store{
+		pool:      pool,
+		table:     table,
+		qualified: schema.Qualify(table),
+		behavior:  MutableObjectStore,
 	}
-	return s
+	for _, option := range options {
+		option(store)
+	}
+	return store
 }
 
 // UpsertOutcome categorises what an Upsert call did.
@@ -264,31 +265,9 @@ func (s *Store) Upsert(ctx context.Context, obj v1alpha1.Object, opts ...UpsertO
 	}
 
 	if s.behavior == TaggedArtifactStore {
-		res, err := s.upsertTagged(ctx, meta, specJSON)
-		if err != nil {
-			return res, err
-		}
-		// Fire the audit event AFTER the transaction commits. If the tx
-		// rolls back (err != nil above) the event is suppressed. Branch 2
-		// outcomes (UpsertNoOp, UpsertLabelsUpdated) do not introduce a
-		// new tag row, so they are not recorded.
-		if res.Outcome == UpsertCreated {
-			s.auditor.ResourceTagCreated(ctx, s.kindFor(obj), meta.Namespace, meta.Name, res.Tag)
-		}
-		return res, nil
+		return s.upsertTagged(ctx, meta, specJSON)
 	}
 	return s.upsertMutable(ctx, meta, specJSON, opt)
-}
-
-// kindFor returns the canonical Kind name to attach to audit events.
-// Prefers the Kind set at construction time (NewStores does this);
-// falls back to the inbound object's TypeMeta.Kind. May be "" when
-// neither is populated (ad-hoc unit-test construction).
-func (s *Store) kindFor(obj v1alpha1.Object) string {
-	if s.kind != "" {
-		return s.kind
-	}
-	return obj.GetKind()
 }
 
 // upsertTagged implements the tag apply semantics for tagged artifact tables.
@@ -336,7 +315,7 @@ func (s *Store) upsertTagged(ctx context.Context, meta *v1alpha1.ObjectMeta, spe
 						SELECT content_hash, deletion_timestamp, generation, uid::text
 						FROM %s
 						WHERE namespace=$1 AND name=$2 AND tag=$3
-						FOR UPDATE`, s.table),
+						FOR UPDATE`, s.qualified),
 			meta.Namespace, meta.Name, meta.Tag).Scan(&existingHash, &existingDeletionTS, &existingGeneration, &existingUID)
 		switch {
 		case err == nil:
@@ -359,7 +338,7 @@ func (s *Store) upsertTagged(ctx context.Context, meta *v1alpha1.ObjectMeta, spe
 				fmt.Sprintf(`
 						INSERT INTO %s (namespace, name, tag, labels, annotations, spec, content_hash)
 						VALUES ($1, $2, $3, $4, $5, $6, $7)
-						RETURNING uid::text`, s.table),
+						RETURNING uid::text`, s.qualified),
 				meta.Namespace, meta.Name, meta.Tag, incomingLabelsJSON, incomingAnnotationsJSON, []byte(specJSON), incomingHash).Scan(&uid); err != nil {
 				return fmt.Errorf("insert tag: %w", err)
 			}
@@ -379,7 +358,7 @@ func (s *Store) upsertTagged(ctx context.Context, meta *v1alpha1.ObjectMeta, spe
 						UPDATE %s
 						SET labels=$4, annotations=$5, spec=$6, content_hash=$7, generation=$8, status='{}'::jsonb, deletion_timestamp=NULL
 						WHERE namespace=$1 AND name=$2 AND tag=$3
-						RETURNING uid::text`, s.table),
+						RETURNING uid::text`, s.qualified),
 			meta.Namespace, meta.Name, meta.Tag, incomingLabelsJSON, incomingAnnotationsJSON, []byte(specJSON), incomingHash, nextGeneration).Scan(&uid); err != nil {
 			return fmt.Errorf("replace tag: %w", err)
 		}
@@ -420,7 +399,7 @@ func (s *Store) upsertMutable(ctx context.Context, meta *v1alpha1.ObjectMeta, sp
 					SELECT spec, generation, finalizers, annotations, labels, deletion_timestamp, uid::text
 					FROM %s
 					WHERE namespace=$1 AND name=$2
-					FOR UPDATE`, s.table),
+					FOR UPDATE`, s.qualified),
 			meta.Namespace, meta.Name).Scan(&oldSpec, &oldGen, &oldFinalizers, &oldAnnotations, &oldLabels, &oldDeletion, &oldUID)
 		switch {
 		case err == nil:
@@ -480,7 +459,7 @@ func (s *Store) upsertMutable(ctx context.Context, meta *v1alpha1.ObjectMeta, sp
 					    spec        = EXCLUDED.spec,
 					    finalizers  = EXCLUDED.finalizers
 					RETURNING uid::text
-				`, s.table),
+				`, s.qualified),
 			meta.Namespace, meta.Name, newGen, labelsJSON, annotationsJSON, []byte(specJSON), finalizersJSON).Scan(&uid)
 		if err != nil {
 			return fmt.Errorf("upsert row: %w", err)
@@ -498,9 +477,8 @@ func (s *Store) upsertMutable(ctx context.Context, meta *v1alpha1.ObjectMeta, sp
 	return result, nil
 }
 
-// PatchOpts bundles optional column mutations applied atomically by
-// ApplyPatch. Nil mutators skip the corresponding column entirely; the
-// row's other fields are never touched.
+// PatchOpts bundles optional column changes applied atomically by ApplyPatch.
+// Nil fields skip their corresponding columns.
 type PatchOpts struct {
 	Status      func(current json.RawMessage) (json.RawMessage, error)
 	Annotations func(map[string]string) map[string]string
@@ -517,22 +495,29 @@ type PatchOpts struct {
 // PatchFinalizers on a tagged-artifact Store returns an error to
 // surface the misconfiguration loudly rather than silently no-op.
 func (s *Store) ApplyPatch(ctx context.Context, namespace, name, tag string, patch PatchOpts) error {
-	if patch.Status == nil && patch.Annotations == nil && patch.Finalizers == nil {
+	return s.applyPatch(ctx, namespace, name, tag, patch, nil)
+}
+
+func (s *Store) applyPatch(ctx context.Context, namespace, name, tag string, patch PatchOpts, internalMeta any) error {
+	if patch.Status == nil && internalMeta == nil && patch.Annotations == nil && patch.Finalizers == nil {
 		return nil
 	}
 	if patch.Finalizers != nil && s.behavior == TaggedArtifactStore {
 		return errors.New("v1alpha1 store: finalizers patching not supported on tagged-artifact tables")
 	}
+	if internalMeta != nil && !s.internalMeta {
+		return errors.New("v1alpha1 store: internal meta patching not supported on this table")
+	}
 	if tag == "" && s.behavior == TaggedArtifactStore {
 		return errors.New("v1alpha1 store: tag is required")
 	}
 	return runInTx(ctx, s.pool, func(tx pgx.Tx) error {
-		statusJSON, annotationsJSON, finalizersJSON, err := s.loadPatchRow(ctx, tx, namespace, name, tag)
+		statusJSON, internalMetaJSON, annotationsJSON, finalizersJSON, err := s.loadPatchRow(ctx, tx, namespace, name, tag)
 		if err != nil {
 			return err
 		}
 
-		setClauses := make([]string, 0, 3)
+		setClauses := make([]string, 0, 4)
 		args := []any{namespace, name}
 		where := "namespace=$1 AND name=$2"
 		if s.behavior == TaggedArtifactStore {
@@ -540,34 +525,57 @@ func (s *Store) ApplyPatch(ctx context.Context, namespace, name, tag string, pat
 			where += " AND tag=$3"
 		}
 
+		// Columns whose mutator produced the value already stored are left out
+		// of the SET list; a patch that changes nothing skips the UPDATE
+		// entirely so periodic re-asserts (e.g. discovery status polls) don't
+		// churn updated_at, WAL, and audit surfaces.
 		if patch.Status != nil {
 			newJSON, err := buildStatusPatch(statusJSON, patch.Status)
 			if err != nil {
 				return err
 			}
-			args = append(args, newJSON)
-			setClauses = append(setClauses, fmt.Sprintf("status=$%d", len(args)))
+			if !equalSpecJSON(statusJSON, newJSON) {
+				args = append(args, newJSON)
+				setClauses = append(setClauses, fmt.Sprintf("status=$%d", len(args)))
+			}
+		}
+		if internalMeta != nil {
+			newJSON, err := json.Marshal(internalMeta)
+			if err != nil {
+				return fmt.Errorf("encode internal meta: %w", err)
+			}
+			if !equalSpecJSON(internalMetaJSON, newJSON) {
+				args = append(args, newJSON)
+				setClauses = append(setClauses, fmt.Sprintf("internal_meta=$%d", len(args)))
+			}
 		}
 		if patch.Annotations != nil {
 			newJSON, err := buildAnnotationsPatch(annotationsJSON, patch.Annotations)
 			if err != nil {
 				return err
 			}
-			args = append(args, newJSON)
-			setClauses = append(setClauses, fmt.Sprintf("annotations=$%d", len(args)))
+			if !equalJSONMap(annotationsJSON, newJSON) {
+				args = append(args, newJSON)
+				setClauses = append(setClauses, fmt.Sprintf("annotations=$%d", len(args)))
+			}
 		}
 		if patch.Finalizers != nil {
 			newJSON, err := buildFinalizersPatch(finalizersJSON, patch.Finalizers)
 			if err != nil {
 				return err
 			}
-			args = append(args, newJSON)
-			setClauses = append(setClauses, fmt.Sprintf("finalizers=$%d", len(args)))
+			if !equalSpecJSON(finalizersJSON, newJSON) {
+				args = append(args, newJSON)
+				setClauses = append(setClauses, fmt.Sprintf("finalizers=$%d", len(args)))
+			}
+		}
+		if len(setClauses) == 0 {
+			return nil
 		}
 
 		if _, err := tx.Exec(ctx,
 			fmt.Sprintf(`UPDATE %s SET %s WHERE %s`,
-				s.table, strings.Join(setClauses, ", "), where),
+				s.qualified, strings.Join(setClauses, ", "), where),
 			args...); err != nil {
 			return fmt.Errorf("apply patch: %w", err)
 		}
@@ -575,17 +583,24 @@ func (s *Store) ApplyPatch(ctx context.Context, namespace, name, tag string, pat
 	})
 }
 
-// loadPatchRow loads the columns ApplyPatch may mutate
-// (status, annotations, and on mutable-object stores finalizers) and returns
+// loadPatchRow loads the columns ApplyPatch may mutate and returns
 // pkgdb.ErrNotFound if no row matches. The finalizers payload is empty
 // for tagged-artifact stores.
-func (s *Store) loadPatchRow(ctx context.Context, tx pgx.Tx, namespace, name, tag string) (statusJSON, annotationsJSON, finalizersJSON []byte, err error) {
-	if s.behavior == MutableObjectStore {
+func (s *Store) loadPatchRow(ctx context.Context, tx pgx.Tx, namespace, name, tag string) (statusJSON, internalMetaJSON, annotationsJSON, finalizersJSON []byte, err error) {
+	if s.internalMeta {
+		err = tx.QueryRow(ctx,
+			fmt.Sprintf(`
+				SELECT status, internal_meta, annotations, finalizers FROM %s
+				WHERE namespace=$1 AND name=$2
+				FOR UPDATE`, s.qualified),
+			namespace, name,
+		).Scan(&statusJSON, &internalMetaJSON, &annotationsJSON, &finalizersJSON)
+	} else if s.behavior == MutableObjectStore {
 		err = tx.QueryRow(ctx,
 			fmt.Sprintf(`
 				SELECT status, annotations, finalizers FROM %s
 				WHERE namespace=$1 AND name=$2
-				FOR UPDATE`, s.table),
+				FOR UPDATE`, s.qualified),
 			namespace, name,
 		).Scan(&statusJSON, &annotationsJSON, &finalizersJSON)
 	} else {
@@ -593,17 +608,17 @@ func (s *Store) loadPatchRow(ctx context.Context, tx pgx.Tx, namespace, name, ta
 			fmt.Sprintf(`
 				SELECT status, annotations FROM %s
 				WHERE namespace=$1 AND name=$2 AND tag=$3
-				FOR UPDATE`, s.table),
+				FOR UPDATE`, s.qualified),
 			namespace, name, tag,
 		).Scan(&statusJSON, &annotationsJSON)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil, pkgdb.ErrNotFound
+		return nil, nil, nil, nil, pkgdb.ErrNotFound
 	}
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("load row: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("load row: %w", err)
 	}
-	return statusJSON, annotationsJSON, finalizersJSON, nil
+	return statusJSON, internalMetaJSON, annotationsJSON, finalizersJSON, nil
 }
 
 // buildStatusPatch hands the row's current status JSONB payload to the
@@ -668,6 +683,25 @@ func (s *Store) PatchStatus(ctx context.Context, namespace, name, tag string, mu
 	return s.ApplyPatch(ctx, namespace, name, tag, PatchOpts{Status: mutate})
 }
 
+// PatchInternalMeta replaces only internal_meta when its value changed.
+func (s *Store) PatchInternalMeta(ctx context.Context, namespace, name string, meta any) error {
+	if meta == nil {
+		return errors.New("v1alpha1 store: internal meta must not be nil")
+	}
+	return s.applyPatch(ctx, namespace, name, "", PatchOpts{}, meta)
+}
+
+// PatchStatusAndMeta atomically patches status and replaces internal_meta.
+func (s *Store) PatchStatusAndMeta(ctx context.Context, namespace, name string, mutate func(current json.RawMessage) (json.RawMessage, error), meta any) error {
+	if mutate == nil {
+		return errors.New("v1alpha1 store: status patch must not be nil")
+	}
+	if meta == nil {
+		return errors.New("v1alpha1 store: internal meta must not be nil")
+	}
+	return s.applyPatch(ctx, namespace, name, "", PatchOpts{Status: mutate}, meta)
+}
+
 // PatchFinalizers is a thin wrapper over ApplyPatch for the single-
 // column finalizers case. Only valid for the deployments table.
 func (s *Store) PatchFinalizers(ctx context.Context, namespace, name, tag string, mutate func([]string) []string) error {
@@ -692,7 +726,7 @@ func (s *Store) Get(ctx context.Context, namespace, name, tag string) (*v1alpha1
 			fmt.Sprintf(`
 				SELECT %s
 				FROM %s
-				WHERE namespace=$1 AND name=$2 AND tag=$3`, s.selectColumns(), s.table),
+				WHERE namespace=$1 AND name=$2 AND tag=$3`, s.selectColumns(), s.qualified),
 			namespace, name, tag)
 		return scanRow(row, true)
 	}
@@ -700,7 +734,7 @@ func (s *Store) Get(ctx context.Context, namespace, name, tag string) (*v1alpha1
 		fmt.Sprintf(`
 			SELECT %s
 			FROM %s
-			WHERE namespace=$1 AND name=$2`, s.selectColumns(), s.table),
+			WHERE namespace=$1 AND name=$2`, s.selectColumns(), s.qualified),
 		namespace, name)
 	return scanRow(row, false)
 }
@@ -729,14 +763,14 @@ func (s *Store) GetLatest(ctx context.Context, namespace, name string) (*v1alpha
 		query = fmt.Sprintf(`
 			SELECT %s
 			FROM %s
-			WHERE namespace=$1 AND name=$2 AND tag=$3 AND deletion_timestamp IS NULL`, s.selectColumns(), s.table)
+			WHERE namespace=$1 AND name=$2 AND tag=$3 AND deletion_timestamp IS NULL`, s.selectColumns(), s.qualified)
 		row := s.pool.QueryRow(ctx, query, namespace, name, DefaultTag())
 		return scanRow(row, true)
 	} else {
 		query = fmt.Sprintf(`
 			SELECT %s
 			FROM %s
-			WHERE namespace=$1 AND name=$2 AND deletion_timestamp IS NULL`, s.selectColumns(), s.table)
+			WHERE namespace=$1 AND name=$2 AND deletion_timestamp IS NULL`, s.selectColumns(), s.qualified)
 	}
 	row := s.pool.QueryRow(ctx, query, namespace, name)
 	return scanRow(row, false)
@@ -754,14 +788,14 @@ func (s *Store) GetLatestIncludingTerminating(ctx context.Context, namespace, na
 		query = fmt.Sprintf(`
 			SELECT %s
 			FROM %s
-			WHERE namespace=$1 AND name=$2 AND tag=$3`, s.selectColumns(), s.table)
+			WHERE namespace=$1 AND name=$2 AND tag=$3`, s.selectColumns(), s.qualified)
 		row := s.pool.QueryRow(ctx, query, namespace, name, DefaultTag())
 		return scanRow(row, true)
 	}
 	query = fmt.Sprintf(`
 		SELECT %s
 		FROM %s
-		WHERE namespace=$1 AND name=$2`, s.selectColumns(), s.table)
+		WHERE namespace=$1 AND name=$2`, s.selectColumns(), s.qualified)
 	row := s.pool.QueryRow(ctx, query, namespace, name)
 	return scanRow(row, false)
 }
@@ -818,7 +852,7 @@ func (s *Store) ListTags(ctx context.Context, namespace, name string) ([]*v1alph
 			SELECT %s
 			FROM %s
 			WHERE namespace=$1 AND name=$2 AND deletion_timestamp IS NULL
-			ORDER BY updated_at DESC, tag DESC`, s.selectColumns(), s.table),
+			ORDER BY updated_at DESC, tag DESC`, s.selectColumns(), s.qualified),
 		namespace, name)
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
@@ -858,7 +892,7 @@ func (s *Store) DeleteAllTags(ctx context.Context, namespace, name string) error
 	cmdTag, err := s.pool.Exec(ctx,
 		fmt.Sprintf(`
 			DELETE FROM %s
-			WHERE namespace=$1 AND name=$2`, s.table),
+			WHERE namespace=$1 AND name=$2`, s.qualified),
 		namespace, name)
 	if err != nil {
 		return fmt.Errorf("delete all tags: %w", err)
@@ -877,7 +911,7 @@ func (s *Store) deleteTagged(ctx context.Context, args []any) error {
 				SELECT deletion_timestamp
 				FROM %s
 				WHERE namespace=$1 AND name=$2 AND tag=$3
-				FOR UPDATE`, s.table),
+				FOR UPDATE`, s.qualified),
 			args...).Scan(&deletionTS)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -891,7 +925,7 @@ func (s *Store) deleteTagged(ctx context.Context, args []any) error {
 		// rows: `arctl delete X` then `arctl apply X` works without any
 		// background GC.
 		if _, err := tx.Exec(ctx,
-			fmt.Sprintf(`DELETE FROM %s WHERE namespace=$1 AND name=$2 AND tag=$3`, s.table),
+			fmt.Sprintf(`DELETE FROM %s WHERE namespace=$1 AND name=$2 AND tag=$3`, s.qualified),
 			args...); err != nil {
 			return fmt.Errorf("hard delete: %w", err)
 		}
@@ -910,7 +944,7 @@ func (s *Store) deleteMutable(ctx context.Context, namespace, name string) error
 				SELECT finalizers, deletion_timestamp
 				FROM %s
 				WHERE namespace=$1 AND name=$2
-				FOR UPDATE`, s.table),
+				FOR UPDATE`, s.qualified),
 			namespace, name).Scan(&finalizersRaw, &deletionTS)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -925,7 +959,7 @@ func (s *Store) deleteMutable(ctx context.Context, namespace, name string) error
 		}
 		if !hasFinalizers {
 			if _, err := tx.Exec(ctx,
-				fmt.Sprintf(`DELETE FROM %s WHERE namespace=$1 AND name=$2`, s.table),
+				fmt.Sprintf(`DELETE FROM %s WHERE namespace=$1 AND name=$2`, s.qualified),
 				namespace, name); err != nil {
 				return fmt.Errorf("hard delete: %w", err)
 			}
@@ -938,7 +972,7 @@ func (s *Store) deleteMutable(ctx context.Context, namespace, name string) error
 
 		if _, err := tx.Exec(ctx,
 			fmt.Sprintf(`UPDATE %s SET deletion_timestamp = NOW()
-			             WHERE namespace=$1 AND name=$2`, s.table),
+			             WHERE namespace=$1 AND name=$2`, s.qualified),
 			namespace, name); err != nil {
 			return fmt.Errorf("mark terminating: %w", err)
 		}
@@ -966,12 +1000,12 @@ func jsonArrayNonEmpty(raw []byte) (bool, error) {
 func (s *Store) PurgeFinalized(ctx context.Context) (int64, error) {
 	var query string
 	if s.behavior == TaggedArtifactStore {
-		query = fmt.Sprintf(`DELETE FROM %s WHERE deletion_timestamp IS NOT NULL`, s.table)
+		query = fmt.Sprintf(`DELETE FROM %s WHERE deletion_timestamp IS NOT NULL`, s.qualified)
 	} else {
 		query = fmt.Sprintf(`
 			DELETE FROM %s
 			WHERE deletion_timestamp IS NOT NULL
-			  AND finalizers = '[]'::jsonb`, s.table)
+			  AND finalizers = '[]'::jsonb`, s.qualified)
 	}
 	cmdTag, err := s.pool.Exec(ctx, query)
 	if err != nil {
@@ -1058,7 +1092,7 @@ func (s *Store) List(ctx context.Context, opts ListOpts) ([]*v1alpha1.RawObject,
 
 	query := fmt.Sprintf(`
 		SELECT %s
-		FROM %s`, s.selectColumns(), s.table)
+		FROM %s`, s.selectColumns(), s.qualified)
 	if len(where) > 0 {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -1199,7 +1233,7 @@ func (s *Store) FindReferrers(ctx context.Context, pathJSON json.RawMessage, opt
 	query := fmt.Sprintf(`
 		SELECT %s
 		FROM %s
-		WHERE spec @> $1::jsonb`, s.selectColumns(), s.table)
+		WHERE spec @> $1::jsonb`, s.selectColumns(), s.qualified)
 	if !opts.IncludeTerminating {
 		query += " AND deletion_timestamp IS NULL"
 	}
@@ -1239,10 +1273,14 @@ func (s *Store) FindReferrers(ctx context.Context, pathJSON json.RawMessage, opt
 func (s *Store) selectColumns() string {
 	if s.behavior == TaggedArtifactStore {
 		return `namespace, name, tag, uid::text, generation, labels, annotations, spec, status,
-		       deletion_timestamp, '[]'::jsonb AS finalizers, created_at, updated_at`
+		       '{}'::jsonb AS internal_meta, deletion_timestamp, '[]'::jsonb AS finalizers, created_at, updated_at`
+	}
+	if !s.internalMeta {
+		return `namespace, name, ''::text AS tag, uid::text, generation, labels, annotations, spec, status,
+		       '{}'::jsonb AS internal_meta, deletion_timestamp, finalizers, created_at, updated_at`
 	}
 	return `namespace, name, ''::text AS tag, uid::text, generation, labels, annotations, spec, status,
-		       deletion_timestamp, finalizers, created_at, updated_at`
+		       internal_meta, deletion_timestamp, finalizers, created_at, updated_at`
 }
 
 // canonicalJSONMap renders m to canonical JSON suitable for an

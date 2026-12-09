@@ -5,11 +5,12 @@ import (
 	"time"
 
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
+	"github.com/agentregistry-dev/agentregistry/pkg/status"
 )
 
 // DeploymentAdapter is the v1alpha1 runtime surface for deploying
-// Agent or MCPServer targets onto a concrete runtime (local
-// docker daemon, Kubernetes, hosted cloud runtimes, etc.).
+// Agent or MCPServer targets onto a concrete runtime (Kubernetes,
+// hosted cloud runtimes, etc.).
 //
 // One adapter per runtime type. Adapters are registered at app boot in
 // a map keyed by Type() string; the reconciler looks up by
@@ -33,9 +34,15 @@ import (
 // Apply is ALWAYS ASYNC. Apply returns quickly; convergence is tracked
 // via the adapter's own watch loop writing status. The reconciler
 // doesn't block on convergence.
+//
+// Adapters with expensive Apply paths can also implement
+// DeploymentDesiredFingerprinter to make unchanged reconciles cheap after the
+// same resolved input has already been accepted. Adapters that can enumerate
+// provider-observed workloads implement DeploymentDiscoverySource separately;
+// discovery is intentionally opt-in and is not part of the lifecycle contract.
 type DeploymentAdapter interface {
 	// Type returns the canonical CamelCase discriminator string
-	// ("Local", "Kubernetes", "BedrockAgentCore", ...). Runtime.Validate
+	// ("Kubernetes", "BedrockAgentCore", ...). Runtime.Validate
 	// canonicalizes Spec.Type at admission, so the reconciler's adapter
 	// lookup compares Type() against Spec.Type with exact-match equality.
 	Type() string
@@ -70,17 +77,6 @@ type DeploymentAdapter interface {
 	// returned channel closes when streaming ends; caller cancels via
 	// ctx.
 	Logs(ctx context.Context, in LogsInput) (<-chan LogLine, error)
-
-	// Discover enumerates out-of-band workloads running under a
-	// Runtime. Used by downstream syncers to reconcile drift between
-	// the registry's Deployment rows and external reality. Entries
-	// that correspond to managed Deployments are correlated by
-	// labels/annotations; entries without a managed owner surface as
-	// discovered-only.
-	//
-	// Adapters MUST NOT write directly to the discovered_* tables;
-	// the caller persists the results.
-	Discover(ctx context.Context, in DiscoverInput) ([]DiscoveryResult, error)
 }
 
 // ApplyInput carries everything Apply needs without the adapter
@@ -88,7 +84,7 @@ type DeploymentAdapter interface {
 // and hands in concrete objects.
 type ApplyInput struct {
 	// Deployment is the resource being applied.
-	Deployment *v1alpha1.Deployment
+	Deployment *DeploymentRecord
 
 	// Target is the resolved TargetRef — either *v1alpha1.Agent or
 	// *v1alpha1.MCPServer. Adapters type-switch on it.
@@ -104,13 +100,13 @@ type ApplyInput struct {
 
 	// Getter fetches the typed Object for a ResourceRef. Adapters use
 	// this when they need the target's Spec (not just an existence
-	// check) — for example, the local adapter walking
-	// AgentSpec.MCPServers to build agentgateway upstream config.
+	// check) — for example, resolving a Deployment's effective ModelRef or
+	// walking AgentSpec.MCPServers to build agentgateway upstream config.
 	Getter v1alpha1.GetterFunc
 }
 
-// ApplyResult captures the status + annotation deltas the reconciler
-// should persist after Apply.
+// ApplyResult captures the status updates the reconciler should persist after
+// Apply.
 type ApplyResult struct {
 	// Conditions to merge into Deployment.Status via
 	// Store.PatchStatus. Canonical types:
@@ -120,25 +116,26 @@ type ApplyResult struct {
 	//   - "Degraded"    — transient failure, will retry
 	Conditions []v1alpha1.Condition
 
-	// RuntimeMetadata carries adapter-internal state to persist
-	// into Deployment.Metadata.Annotations (keyed under
-	// runtimes.agentregistry.solo.io/<type>/*). Callers marshal
-	// to string values since Annotations is map[string]string.
-	RuntimeMetadata map[string]string
+	// InternalMeta is durable state shared by internal reconcilers.
+	InternalMeta *DeploymentInternalMeta
+
+	// Runtime is the public provider runtime identity.
+	Runtime *v1alpha1.DeploymentRuntimeStatus
 }
+
+// RuntimeMetadataRemoteIDKey is the stable provider identity used to correlate discoveries.
+const RuntimeMetadataRemoteIDKey = status.RuntimeMetadataRemoteIDKey
 
 // RemoveInput carries the Deployment being torn down plus its resolved
 // Runtime (the Target has already been dereferenced and is not
 // included; teardown operates on the recorded runtime state).
 type RemoveInput struct {
-	Deployment *v1alpha1.Deployment
+	Deployment *DeploymentRecord
 	Runtime    *v1alpha1.Runtime
 }
 
-// RemoveResult describes the outcome of a Remove call. The reconciler
-// merges Conditions into Deployment.Status; idempotent re-Remove on a
-// completed teardown is the expected pattern (no separate finalizer
-// drain — soft-delete + GC handle the lifetime).
+// RemoveResult contains status updates persisted before finalizer release.
+// Remove must return an error until required provider cleanup completes.
 type RemoveResult struct {
 	// Conditions to merge into Deployment.Status (typically
 	// Progressing with Reason="Terminating", then Ready=False with
@@ -148,7 +145,7 @@ type RemoveResult struct {
 
 // LogsInput selects a log stream for the deployed workload.
 type LogsInput struct {
-	Deployment *v1alpha1.Deployment
+	Deployment *DeploymentRecord
 	// Follow ⇒ stream indefinitely until ctx is cancelled. !Follow ⇒
 	// return the available backlog and close.
 	Follow bool
@@ -159,8 +156,16 @@ type LogsInput struct {
 // LogLine is a single emitted log record from the workload.
 type LogLine struct {
 	Timestamp time.Time
-	Stream    string // "stdout" | "stderr" | platform-specific
+	Stream    string // "stdout" | "stderr" | runtime-specific
 	Line      string
+}
+
+// DeploymentDiscoverySource is an optional adapter capability for runtimes
+// that can list provider-observed workloads. Implementers MUST NOT write
+// directly to Deployment storage; the discovery controller is the single
+// writer for discovered Deployment rows.
+type DeploymentDiscoverySource interface {
+	Discover(ctx context.Context, in DiscoverInput) ([]DiscoveryResult, error)
 }
 
 // DiscoverInput scopes a Discover call.
@@ -169,8 +174,9 @@ type DiscoverInput struct {
 }
 
 // DiscoveryResult describes one out-of-band workload the adapter
-// observed under the Runtime. The Syncer uses the Correlation field
-// to decide whether this entry maps to an existing managed Deployment.
+// observed under the Runtime. The discovery controller correlates these
+// entries with existing managed Deployments and materializes unmanaged
+// entries as discovered Deployment rows.
 type DiscoveryResult struct {
 	// TargetKind is the v1alpha1 Kind this workload looks like —
 	// Agent or MCPServer. Empty if the adapter can't infer.
@@ -182,10 +188,8 @@ type DiscoveryResult struct {
 	Namespace string
 	Name      string
 	Tag       string
-	// RuntimeMetadata mirrors what Apply writes so the caller can
-	// correlate this discovery with an existing Deployment's
-	// annotations.
-	RuntimeMetadata map[string]string
+	// InternalMeta identifies the provider workload without exposing it in status.
+	InternalMeta DeploymentInternalMeta
 }
 
 // -----------------------------------------------------------------------------
@@ -212,7 +216,7 @@ type DiscoveryResult struct {
 // state.
 type RuntimeAdapter interface {
 	// Type returns the canonical CamelCase discriminator string
-	// ("Local", "Kubernetes", "BedrockAgentCore", "GeminiAgentRuntime",
+	// ("Kubernetes", "BedrockAgentCore", "GeminiAgentRuntime",
 	// ...). Runtime.Validate canonicalizes Spec.Type at admission so
 	// dispatch can compare with exact-match equality.
 	Type() string

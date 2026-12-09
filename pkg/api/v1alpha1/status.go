@@ -152,6 +152,30 @@ func StatusPatcher(mutate func(*Status)) func(current json.RawMessage) (json.Raw
 	}
 }
 
+// DeploymentStatusPatcher applies a typed Deployment status mutation.
+func DeploymentStatusPatcher(mutate func(*DeploymentStatus)) func(current json.RawMessage) (json.RawMessage, error) {
+	return func(current json.RawMessage) (json.RawMessage, error) {
+		deployment := Deployment{}
+		if err := deployment.UnmarshalStatus(current); err != nil {
+			return nil, err
+		}
+		mutate(&deployment.Status)
+		return deployment.MarshalStatus()
+	}
+}
+
+// RuntimeStatusPatcher applies a typed Runtime status mutation.
+func RuntimeStatusPatcher(mutate func(*RuntimeStatus)) func(current json.RawMessage) (json.RawMessage, error) {
+	return func(current json.RawMessage) (json.RawMessage, error) {
+		runtime := Runtime{}
+		if err := runtime.UnmarshalStatus(current); err != nil {
+			return nil, err
+		}
+		mutate(&runtime.Status)
+		return runtime.MarshalStatus()
+	}
+}
+
 // UnmarshalStatusFromStorage is the read-side inverse of
 // MarshalStatusForStorage: decode a status JSONB payload back into a
 // live Status struct, including the internal-only ObservedGeneration fields.

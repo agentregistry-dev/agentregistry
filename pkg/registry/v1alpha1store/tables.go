@@ -1,67 +1,74 @@
 package v1alpha1store
 
 import (
+	"strings"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
+	pkgdb "github.com/agentregistry-dev/agentregistry/pkg/registry/database"
 )
 
-// TableFor is the canonical mapping from v1alpha1 Kind name to
-// its backing table in the dedicated `v1alpha1.*` PostgreSQL schema.
-// Callers that need a *Store should prefer NewStores below
-// rather than constructing one per kind.
-//
-// Downstream builds that register additional kinds via
-// v1alpha1.Scheme.Register should extend their own copy of this map
-// rather than mutating this one; the OSS side treats it as effectively
-// const after init.
-var TableFor = map[string]string{
-	v1alpha1.KindAgent:      "v1alpha1.agents",
-	v1alpha1.KindMCPServer:  "v1alpha1.mcp_servers",
-	v1alpha1.KindSkill:      "v1alpha1.skills",
-	v1alpha1.KindPrompt:     "v1alpha1.prompts",
-	v1alpha1.KindRuntime:    "v1alpha1.runtimes",
-	v1alpha1.KindDeployment: "v1alpha1.deployments",
+// builtInKinds is the OSS store allowlist. Table names and storage behavior
+// come from v1alpha1.KindDescriptor so the registration record remains the
+// single source of per-kind metadata.
+var builtInKinds = map[string]struct{}{
+	v1alpha1.KindAgent:      {},
+	v1alpha1.KindMCPServer:  {},
+	v1alpha1.KindSkill:      {},
+	v1alpha1.KindPlugin:     {},
+	v1alpha1.KindPrompt:     {},
+	v1alpha1.KindRuntime:    {},
+	v1alpha1.KindModel:      {},
+	v1alpha1.KindDeployment: {},
+	v1alpha1.KindSecret:     {},
 }
 
-// NewStores builds one *Store per built-in v1alpha1 Kind, bound
-// to its canonical table. The returned map is keyed by Kind name (e.g.
-// "Agent", "MCPServer") and is the single input the router/apply/
-// importer layers take — they never look up tables by string literal
-// themselves.
+// NewStores builds one *Store per OSS built-in v1alpha1 Kind, bound to its
+// canonical table. The returned map is keyed by Kind name (e.g. "Agent",
+// "MCPServer") and is the single input the router/apply layers take. They
+// never look up tables by string literal themselves.
 //
-// KindDeployment and KindRuntime are bound through NewMutableObjectStore —
-// both are infra/lifecycle state, not tagged artifacts. Every other built-in
-// kind uses NewStore (tagged-artifact behavior). Iterates v1alpha1.BuiltinKinds so
-// registration order stays stable across builds (important for
-// OpenAPI output).
-//
-// The variadic opts are applied to every Store produced. Downstream
-// callers pass WithAuditor(...) here to plumb a single audit sink
-// across all kinds in one call.
-func NewStores(pool *pgxpool.Pool, opts ...StoreOption) map[string]*Store {
-	out := make(map[string]*Store, len(v1alpha1.BuiltinKinds))
-	for _, kind := range v1alpha1.BuiltinKinds {
-		table, ok := TableFor[kind]
-		if !ok {
-			// BuiltinKinds and TableFor must stay in sync — a missing
-			// table here is a coding error, not a runtime condition.
-			panic("v1alpha1store: no table registered for kind " + kind)
-		}
-		// Prepend WithKind so per-kind audit events name the kind
-		// correctly even if the inbound object's TypeMeta is empty.
-		// Caller-supplied opts win (they appear after WithKind in the
-		// option chain).
-		kindOpts := append([]StoreOption{WithKind(kind)}, opts...)
-		if kind == v1alpha1.KindRuntime {
-			out[kind] = NewMutableObjectStore(pool, table, kindOpts...)
+// Kinds whose descriptors use KindStorageMutableObject are bound through
+// NewMutableObjectStore. Every other built-in kind uses NewStore
+// (tagged-artifact behavior). Extension kinds are intentionally not built here;
+// the composition root wires them from V1Alpha1StoreTables after this function
+// returns.
+func NewStores(pool *pgxpool.Pool, schemas *pkgdb.SchemaRegistry) map[string]*Store {
+	// The OSS source's schema is statically known to be registered by the
+	// composition root before stores are built; a missing entry is a
+	// wiring bug, so MustGet panics rather than returning a nil schema
+	// that would surface as a malformed query later.
+	ossSchema := schemas.MustGet(pkgdb.OSSSourceName)
+	out := make(map[string]*Store, len(builtInKinds))
+	for _, descriptor := range v1alpha1.KindDescriptors() {
+		kind := descriptor.Kind
+		if _, ok := builtInKinds[kind]; !ok {
 			continue
 		}
-		if kind == v1alpha1.KindDeployment {
-			out[kind] = NewMutableObjectStore(pool, table, kindOpts...)
+		table := storeTableNameFromDescriptor(descriptor)
+		if table == "" {
+			panic("v1alpha1store: empty table for built-in kind " + kind)
+		}
+		if descriptor.Storage == v1alpha1.KindStorageMutableObject {
+			if kind == v1alpha1.KindDeployment || kind == v1alpha1.KindRuntime {
+				out[kind] = NewMutableObjectStore(pool, ossSchema, table, WithInternalMeta())
+			} else {
+				out[kind] = NewMutableObjectStore(pool, ossSchema, table)
+			}
 			continue
 		}
-		out[kind] = NewStore(pool, table, kindOpts...)
+		out[kind] = NewStore(pool, ossSchema, table)
+	}
+	for kind := range builtInKinds {
+		if _, ok := out[kind]; !ok {
+			panic("v1alpha1store: no kind descriptor registered for built-in kind " + kind)
+		}
 	}
 	return out
+}
+
+func storeTableNameFromDescriptor(descriptor v1alpha1.KindDescriptor) string {
+	table := strings.TrimSpace(descriptor.Table)
+	return strings.TrimPrefix(table, "v1alpha1.")
 }

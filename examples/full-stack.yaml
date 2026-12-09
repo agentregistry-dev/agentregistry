@@ -10,16 +10,18 @@
 apiVersion: ar.dev/v1alpha1
 kind: MCPServer
 metadata:
-  name: acme/fetch
+  name: acme-fetch
   tag: stable
 spec:
   title: Fetch Server
   description: "Fetches and extracts content from URLs"
   source:
     package:
-      registryType: oci
-      identifier: localhost:5001/acme/fetch:1.0.0
-      runtimeHint: docker
+      origin:
+        type: oci
+        identifier: localhost:5001/acme/fetch:1.0.0
+        oci:
+          serverName: acme-fetch
       transport:
         type: stdio
 ---
@@ -30,8 +32,11 @@ metadata:
   tag: stable
 spec:
   title: Summarization
-  category: nlp
   description: "Summarizes long text into concise form"
+  source:
+    repository:
+      url: https://github.com/acme/agent-skills
+      subfolder: skills/summarize
 ---
 apiVersion: ar.dev/v1alpha1
 kind: Prompt
@@ -51,11 +56,9 @@ metadata:
 spec:
   source:
     image: ghcr.io/acme/summarizer:v1.0.0
-  modelProvider: gemini
-  modelName: gemini-2.5-flash
-  description: "An agent that summarizes documents using Gemini"
+  description: "An agent that summarizes documents"
   # References to resources defined above -- resolved from the registry at deploy time.
   mcpServers:
     - kind: MCPServer
-      name: acme/fetch
+      name: acme-fetch
       tag: stable

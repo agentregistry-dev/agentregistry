@@ -9,9 +9,10 @@ import (
 
 	"github.com/agentregistry-dev/agentregistry/internal/client"
 	"github.com/agentregistry-dev/agentregistry/pkg/api/v1alpha1"
+	"github.com/agentregistry-dev/agentregistry/pkg/status"
 )
 
-const runtimeMetadataPrefix = "runtimes.agentregistry.solo.io/"
+const deploymentOriginManaged = "managed"
 
 // DeploymentRecord is the CLI-friendly projection of a v1alpha1 Deployment.
 type DeploymentRecord struct {
@@ -27,14 +28,18 @@ type DeploymentRecord struct {
 	Origin            string            `json:"origin"`
 	Env               map[string]string `json:"env,omitempty"`
 	RuntimeConfig     map[string]any    `json:"runtimeConfig,omitempty"`
-	RuntimeMetadata   map[string]any    `json:"runtimeMetadata,omitempty"`
 	Error             string            `json:"error,omitempty"`
 	CreatedAt         time.Time         `json:"deployedAt,omitempty"`
 	UpdatedAt         time.Time         `json:"updatedAt,omitempty"`
 	DeletionTimestamp *time.Time        `json:"deletionTimestamp,omitempty"`
+
+	// Conditions is the raw v1alpha1.Status.Conditions list as reported by
+	// reconcilers. Surfaced alongside the derived Status phase so YAML/JSON
+	// consumers can see fine-grained state without losing the compact view.
+	Conditions []v1alpha1.Condition `json:"conditions,omitempty"`
 }
 
-// ListDeployments returns every Deployment row visible from the default namespace.
+// ListDeployments returns managed Deployment rows visible from the default namespace.
 func ListDeployments(ctx context.Context, c *client.Client) ([]*DeploymentRecord, error) {
 	deployments, err := client.ListAllTyped(
 		ctx,
@@ -44,6 +49,7 @@ func ListDeployments(ctx context.Context, c *client.Client) ([]*DeploymentRecord
 			Namespace:          v1alpha1.DefaultNamespace,
 			IncludeTerminating: true,
 			Limit:              200,
+			Origin:             deploymentOriginManaged,
 		},
 		func() *v1alpha1.Deployment { return &v1alpha1.Deployment{} },
 	)
@@ -98,12 +104,21 @@ func DeploymentRecordFromObject(dep *v1alpha1.Deployment) *DeploymentRecord {
 		Origin:            "managed",
 		Env:               cloneStringMap(dep.Spec.Env),
 		RuntimeConfig:     cloneAnyMap(dep.Spec.RuntimeConfig),
-		RuntimeMetadata:   deploymentRuntimeMetadata(dep.Metadata.Annotations),
-		Error:             deploymentError(dep.Status),
+		Error:             deploymentError(dep.Status.Status),
 		CreatedAt:         dep.Metadata.CreatedAt,
 		UpdatedAt:         dep.Metadata.UpdatedAt,
 		DeletionTimestamp: dep.Metadata.DeletionTimestamp,
+		Conditions:        cloneConditions(dep.Status.Conditions),
 	}
+}
+
+func cloneConditions(in []v1alpha1.Condition) []v1alpha1.Condition {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]v1alpha1.Condition, len(in))
+	copy(out, in)
+	return out
 }
 
 // DeploymentID is the display identity used by imperative deployment commands.
@@ -129,8 +144,13 @@ func DeploymentStatus(dep *v1alpha1.Deployment) string {
 	if dep.Metadata.DeletionTimestamp != nil {
 		return "terminating"
 	}
-	if dep.Status.IsConditionTrue("Ready") {
-		return "deployed"
+	if ready := dep.Status.GetCondition(status.ConditionTypeReady); ready != nil {
+		if ready.Status == v1alpha1.ConditionTrue {
+			return "deployed"
+		}
+		if ready.Status == v1alpha1.ConditionFalse && ready.Reason == status.ConditionReasonFailed {
+			return "failed"
+		}
 	}
 	if c := dep.Status.GetCondition("Degraded"); c != nil && c.Status == v1alpha1.ConditionTrue {
 		return "failed"
@@ -154,31 +174,6 @@ func deploymentError(status v1alpha1.Status) string {
 		}
 	}
 	return ""
-}
-
-func deploymentRuntimeMetadata(annotations map[string]string) map[string]any {
-	if len(annotations) == 0 {
-		return nil
-	}
-
-	out := map[string]any{}
-	shortKeys := map[string]bool{}
-	for key, value := range annotations {
-		if !strings.HasPrefix(key, runtimeMetadataPrefix) {
-			continue
-		}
-		shortKey := key[strings.LastIndex(key, "/")+1:]
-		if shortKey == "" || shortKeys[shortKey] {
-			out[key] = value
-			continue
-		}
-		shortKeys[shortKey] = true
-		out[shortKey] = value
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func deploymentResourceType(kind string) string {

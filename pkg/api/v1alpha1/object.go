@@ -60,9 +60,8 @@ const DefaultNamespace = "default"
 // DeletionTimestamp marks a row as terminating. Soft-delete is
 // server-side: a DELETE call sets DeletionTimestamp and the row is
 // later hard-deleted by the GC pass. There is no user-facing finalizer
-// API; the storage layer retains a `finalizers` column for a future
-// orphan-reconciler hook, but normal apply / delete flow does not
-// populate or drain it.
+// API; controllers may seed internal finalizers for async teardown
+// (for example Deployment adapter removal) before GC purges the row.
 type ObjectMeta struct {
 	Namespace   string            `json:"namespace,omitempty" yaml:"namespace,omitempty"`
 	Name        string            `json:"name" yaml:"name"`
@@ -71,7 +70,7 @@ type ObjectMeta struct {
 	Annotations map[string]string `json:"annotations,omitempty" yaml:"annotations,omitempty"`
 
 	// Tag is the user-visible identity for content-registry kinds
-	// (Agent, MCPServer, Skill, Prompt).
+	// (Agent, MCPServer, Model, Plugin, Skill, Prompt).
 	Tag string `json:"tag,omitempty" yaml:"tag,omitempty"`
 
 	// Generation is server-managed and internal. Populated from the DB row for
@@ -98,11 +97,10 @@ type objectMetaWire ObjectMeta
 // from the user-facing API. Internal storage always carries the full
 // identity; this only affects wire rendering.
 //
-// Inbound defaulting (empty → "default") happens at the apply /
-// import pipeline boundary (see resource.prepareApplyDoc and
-// importer.Options.Namespace), not on UnmarshalJSON — callers like
-// the importer need to keep the empty-namespace signal around so they
-// can layer their own default on top.
+// Inbound defaulting from empty to "default" happens at the apply
+// boundary (see resource.prepareApplyDoc), not on UnmarshalJSON. Callers
+// need to keep the empty-namespace signal around so they can layer their
+// own default on top.
 func (m ObjectMeta) MarshalJSON() ([]byte, error) {
 	w := objectMetaWire(m)
 	if w.Namespace == DefaultNamespace {
@@ -132,8 +130,9 @@ func (m ObjectMeta) NamespaceOrDefault() string {
 // (or EnvelopeFromRaw); each kind's UnmarshalStatus is the inverse of the
 // per-kind MarshalStatus and decides how to decode the bytes.
 type RawObject struct {
-	TypeMeta `json:",inline" yaml:",inline"`
-	Metadata ObjectMeta      `json:"metadata" yaml:"metadata"`
-	Spec     json.RawMessage `json:"spec,omitempty" yaml:"spec,omitempty"`
-	Status   json.RawMessage `json:"status,omitempty" yaml:"status,omitempty"`
+	TypeMeta     `json:",inline" yaml:",inline"`
+	Metadata     ObjectMeta      `json:"metadata" yaml:"metadata"`
+	Spec         json.RawMessage `json:"spec,omitempty" yaml:"spec,omitempty"`
+	Status       json.RawMessage `json:"status,omitempty" yaml:"status,omitempty"`
+	InternalMeta json.RawMessage `json:"-" yaml:"-"`
 }

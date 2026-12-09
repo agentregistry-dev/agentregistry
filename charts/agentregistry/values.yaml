@@ -43,16 +43,23 @@ replicaCount: 1
 config:
   # -- Listen address for the HTTP server
   serverAddress: ":8080"
-  # -- Agent Gateway gRPC port
-  agentGatewayPort: "21212"
   # -- Agent Registry MCP server port
   agentRegistryMcpPort: "31313"
   # -- Enable input validation on the registry API
   enableRegistryValidation: "false"
-  # -- Name of an existing Secret containing AGENT_REGISTRY_JWT_PRIVATE_KEY. When set, the chart will not create its own JWT secret.
-  existingSecret: ""
-  # -- Hex-encoded HMAC key for signing JWT tokens (must be valid hex, e.g. "a3f4b2c1..."). Ignored when existingSecret is set.
-  jwtPrivateKey: ""
+
+# @section Secret store
+
+# -- Backend used to persist Secret resource payloads.
+secretStore:
+  # -- "Kubernetes" stores core/v1.Secrets; "Database" encrypts payloads in Postgres.
+  type: Kubernetes
+  # -- Existing Secret containing the hex-encoded 32-byte AES-256 key for Database.
+  encryptionKeySecretRef:
+    # -- Name of the Secret in the install namespace.
+    name: ""
+    # -- Key containing the encryption key.
+    key: SECRET_STORE_ENCRYPTION_KEY
 
 # @section Deployment parameters
 
@@ -178,7 +185,10 @@ startupProbe:
 
 # @section Extensibility
 
-# -- Array of extra environment variables for the Agent Registry container
+# -- Array of extra environment variables for the Agent Registry container.
+# Additive only — cannot override env vars the chart already renders.
+# For credentialed fields use the dedicated knobs (e.g.
+# `database.postgres.external.secretRef`).
 extraEnvVars: []
 
 # @section Scheduling
@@ -210,22 +220,16 @@ service:
   ports:
     # -- HTTP port
     http: 12121
-    # -- Agent Gateway gRPC port
-    grpc: 21212
     # -- MCP HTTP port
     mcp: 31313
   targetPorts:
     # -- HTTP container target port
     http: 8080
-    # -- gRPC container target port
-    grpc: 21212
     # -- MCP container target port
     mcp: 31313
   nodePorts:
     # -- NodePort for HTTP (when type is NodePort)
     http: ""
-    # -- NodePort for gRPC (when type is NodePort)
-    grpc: ""
     # -- NodePort for MCP (when type is NodePort)
     mcp: ""
   # -- Specific cluster IP (set to None for headless)
@@ -270,13 +274,26 @@ rbac:
 
 database:
   postgres:
-    # -- External PostgreSQL connection string.
-    # -- When set, Agent Registry connects here instead of the bundled instance. The bundled pod (if enabled) still deploys but is unused; the init container is skipped.
-    url: ""
-    # -- Bundled PostgreSQL — dev/eval only.
+    # -- Backend type: "bundled" (deploy the chart's in-cluster dev/eval Postgres pod) or
+    # "external" (connect to a Postgres you bring yourself; configure under `external` below).
+    type: bundled
+    # -- External (BYO) PostgreSQL configuration. Only consumed when `type: external`.
+    external:
+      # -- Inline connection string. Mutually exclusive with `external.secretRef.name`.
+      url: ""
+      # -- Source the connection string from an existing Secret instead of inlining it.
+      # Use this when credentials are managed by an external secret store (e.g. AWS Secrets Manager
+      # via External Secrets Operator) and synced into the cluster as a Secret. The chart does not
+      # create or manage this Secret. Mutually exclusive with `external.url`.
+      # On credential rotation, Kubernetes does NOT auto-restart the pod — pair with a controller
+      # such as stakater/Reloader if you need automatic restarts on Secret content changes.
+      secretRef:
+        # -- Name of an existing Secret in the release namespace. Leave empty to disable.
+        name: ""
+        # -- Key within the Secret that holds the connection string.
+        key: AGENT_REGISTRY_DATABASE_URL
+    # -- Bundled PostgreSQL — dev/eval only. Only consumed when `type: bundled`.
     bundled:
-      # -- Deploy a PostgreSQL instance alongside Agent Registry
-      enabled: true
       image:
         # -- Bundled PostgreSQL image registry
         registry: docker.io
@@ -289,6 +306,8 @@ database:
         # -- Bundled PostgreSQL image pull policy
         pullPolicy: IfNotPresent
       # -- DB name, user, and password are hardcoded ("agentregistry") for the bundled instance.
+      # -- StorageClass for the bundled PostgreSQL PersistentVolumeClaim. Leave empty ("") to use the cluster default StorageClass.
+      storageClass: ""
       # -- PersistentVolumeClaim size for the bundled PostgreSQL data directory
       storage: 5Gi
       # -- Resource requests/limits for the bundled PostgreSQL container

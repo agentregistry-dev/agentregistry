@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { ApplyBatchData, ApplyBatchErrors, ApplyBatchResponses, ApplyDeploymentData, ApplyDeploymentErrors, ApplyDeploymentResponses, ApplyRuntimeData, ApplyRuntimeErrors, ApplyRuntimeResponses, DeleteAgentData, DeleteAgentErrors, DeleteAgentResponses, DeleteBatchData, DeleteBatchErrors, DeleteBatchResponses, DeleteDeploymentData, DeleteDeploymentErrors, DeleteDeploymentResponses, DeleteMcpserverData, DeleteMcpserverErrors, DeleteMcpserverResponses, DeletePromptData, DeletePromptErrors, DeletePromptResponses, DeleteRuntimeData, DeleteRuntimeErrors, DeleteRuntimeResponses, DeleteSkillData, DeleteSkillErrors, DeleteSkillResponses, GetAgentData, GetAgentErrors, GetAgentResponses, GetHealthV0Data, GetHealthV0Errors, GetHealthV0Responses, GetLatestAgentData, GetLatestAgentErrors, GetLatestAgentResponses, GetLatestDeploymentData, GetLatestDeploymentErrors, GetLatestDeploymentResponses, GetLatestMcpserverData, GetLatestMcpserverErrors, GetLatestMcpserverResponses, GetLatestPromptData, GetLatestPromptErrors, GetLatestPromptResponses, GetLatestRuntimeData, GetLatestRuntimeErrors, GetLatestRuntimeResponses, GetLatestSkillData, GetLatestSkillErrors, GetLatestSkillResponses, GetMcpserverData, GetMcpserverErrors, GetMcpserverResponses, GetPromptData, GetPromptErrors, GetPromptResponses, GetSkillData, GetSkillErrors, GetSkillResponses, GetVersionV0Data, GetVersionV0Errors, GetVersionV0Responses, ListAgentsData, ListAgentsErrors, ListAgentsResponses, ListDeploymentsData, ListDeploymentsErrors, ListDeploymentsResponses, ListMcpserversData, ListMcpserversErrors, ListMcpserversResponses, ListPromptsData, ListPromptsErrors, ListPromptsResponses, ListRuntimesData, ListRuntimesErrors, ListRuntimesResponses, ListSkillsData, ListSkillsErrors, ListSkillsResponses, ListTagsAgentData, ListTagsAgentErrors, ListTagsAgentResponses, ListTagsMcpserverData, ListTagsMcpserverErrors, ListTagsMcpserverResponses, ListTagsPromptData, ListTagsPromptErrors, ListTagsPromptResponses, ListTagsSkillData, ListTagsSkillErrors, ListTagsSkillResponses, PingV0Data, PingV0Errors, PingV0Responses } from './types.gen';
+import type { ApplyBatchData, ApplyBatchErrors, ApplyBatchResponses, ApplyDeploymentData, ApplyDeploymentErrors, ApplyDeploymentResponses, ApplyRuntimeData, ApplyRuntimeErrors, ApplyRuntimeResponses, ApplySecretData, ApplySecretErrors, ApplySecretResponses, DeleteAgentData, DeleteAgentErrors, DeleteAgentResponses, DeleteBatchData, DeleteBatchErrors, DeleteBatchResponses, DeleteDeploymentData, DeleteDeploymentErrors, DeleteDeploymentResponses, DeleteMcpserverData, DeleteMcpserverErrors, DeleteMcpserverResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeletePluginData, DeletePluginErrors, DeletePluginResponses, DeletePromptData, DeletePromptErrors, DeletePromptResponses, DeleteRuntimeData, DeleteRuntimeErrors, DeleteRuntimeResponses, DeleteSecretData, DeleteSecretErrors, DeleteSecretResponses, DeleteSkillData, DeleteSkillErrors, DeleteSkillResponses, GetAgentData, GetAgentErrors, GetAgentResponses, GetHealthV0Data, GetHealthV0Errors, GetHealthV0Responses, GetLatestAgentData, GetLatestAgentErrors, GetLatestAgentResponses, GetLatestDeploymentData, GetLatestDeploymentErrors, GetLatestDeploymentResponses, GetLatestMcpserverData, GetLatestMcpserverErrors, GetLatestMcpserverResponses, GetLatestModelData, GetLatestModelErrors, GetLatestModelResponses, GetLatestPluginData, GetLatestPluginErrors, GetLatestPluginResponses, GetLatestPromptData, GetLatestPromptErrors, GetLatestPromptResponses, GetLatestRuntimeData, GetLatestRuntimeErrors, GetLatestRuntimeResponses, GetLatestSecretData, GetLatestSecretErrors, GetLatestSecretResponses, GetLatestSkillData, GetLatestSkillErrors, GetLatestSkillResponses, GetMcpserverData, GetMcpserverErrors, GetMcpserverResponses, GetModelData, GetModelErrors, GetModelResponses, GetPluginData, GetPluginErrors, GetPluginResponses, GetPromptData, GetPromptErrors, GetPromptResponses, GetSkillData, GetSkillErrors, GetSkillResponses, GetVersionV0Data, GetVersionV0Errors, GetVersionV0Responses, ListAgentsData, ListAgentsErrors, ListAgentsResponses, ListDeploymentsData, ListDeploymentsErrors, ListDeploymentsResponses, ListMcpserversData, ListMcpserversErrors, ListMcpserversResponses, ListModelsData, ListModelsErrors, ListModelsResponses, ListPluginsData, ListPluginsErrors, ListPluginsResponses, ListPromptsData, ListPromptsErrors, ListPromptsResponses, ListRuntimesData, ListRuntimesErrors, ListRuntimesResponses, ListSecretsData, ListSecretsErrors, ListSecretsResponses, ListSkillsData, ListSkillsErrors, ListSkillsResponses, ListTagsAgentData, ListTagsAgentErrors, ListTagsAgentResponses, ListTagsMcpserverData, ListTagsMcpserverErrors, ListTagsMcpserverResponses, ListTagsModelData, ListTagsModelErrors, ListTagsModelResponses, ListTagsPluginData, ListTagsPluginErrors, ListTagsPluginResponses, ListTagsPromptData, ListTagsPromptErrors, ListTagsPromptResponses, ListTagsSkillData, ListTagsSkillErrors, ListTagsSkillResponses, McpRegistryGetServerVersionData, McpRegistryGetServerVersionErrors, McpRegistryGetServerVersionResponses, McpRegistryListServersData, McpRegistryListServersErrors, McpRegistryListServersResponses, McpRegistryListServerVersionsData, McpRegistryListServerVersionsErrors, McpRegistryListServerVersionsResponses, PingV0Data, PingV0Errors, PingV0Responses, PluginMarketplaceGetData, PluginMarketplaceGetErrors, PluginMarketplaceGetResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean> = Options2<TData, ThrowOnError> & {
     /**
@@ -17,6 +17,30 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
      */
     meta?: Record<string, unknown>;
 };
+
+/**
+ * Get the plugin marketplace (Claude Code marketplace.json compatibility)
+ *
+ * Read-only listing of resolved plugins in the Claude Code marketplace.json format.
+ */
+export const pluginMarketplaceGet = <ThrowOnError extends boolean = false>(options?: Options<PluginMarketplaceGetData, ThrowOnError>) => (options?.client ?? client).get<PluginMarketplaceGetResponses, PluginMarketplaceGetErrors, ThrowOnError>({ url: '/plugin-marketplace/marketplace.json', ...options });
+
+/**
+ * List MCP servers (MCP Registry v0.1 compatibility)
+ *
+ * Read-only listing of registered MCP servers in the official MCP Registry server.json format.
+ */
+export const mcpRegistryListServers = <ThrowOnError extends boolean = false>(options?: Options<McpRegistryListServersData, ThrowOnError>) => (options?.client ?? client).get<McpRegistryListServersResponses, McpRegistryListServersErrors, ThrowOnError>({ url: '/v0.1/servers', ...options });
+
+/**
+ * List versions of an MCP server (MCP Registry v0.1 compatibility)
+ */
+export const mcpRegistryListServerVersions = <ThrowOnError extends boolean = false>(options: Options<McpRegistryListServerVersionsData, ThrowOnError>) => (options.client ?? client).get<McpRegistryListServerVersionsResponses, McpRegistryListServerVersionsErrors, ThrowOnError>({ url: '/v0.1/servers/{serverName}/versions', ...options });
+
+/**
+ * Get a single MCP server version (MCP Registry v0.1 compatibility)
+ */
+export const mcpRegistryGetServerVersion = <ThrowOnError extends boolean = false>(options: Options<McpRegistryGetServerVersionData, ThrowOnError>) => (options.client ?? client).get<McpRegistryGetServerVersionResponses, McpRegistryGetServerVersionErrors, ThrowOnError>({ url: '/v0.1/servers/{serverName}/versions/{version}', ...options });
 
 /**
  * List Agent (scoped by ?namespace)
@@ -129,11 +153,61 @@ export const getMcpserver = <ThrowOnError extends boolean = false>(options: Opti
 export const listTagsMcpserver = <ThrowOnError extends boolean = false>(options: Options<ListTagsMcpserverData, ThrowOnError>) => (options.client ?? client).get<ListTagsMcpserverResponses, ListTagsMcpserverErrors, ThrowOnError>({ url: '/v0/mcpservers/{name}/tags', ...options });
 
 /**
+ * List Model (scoped by ?namespace)
+ */
+export const listModels = <ThrowOnError extends boolean = false>(options?: Options<ListModelsData, ThrowOnError>) => (options?.client ?? client).get<ListModelsResponses, ListModelsErrors, ThrowOnError>({ url: '/v0/models', ...options });
+
+/**
+ * Get the latest Model
+ */
+export const getLatestModel = <ThrowOnError extends boolean = false>(options: Options<GetLatestModelData, ThrowOnError>) => (options.client ?? client).get<GetLatestModelResponses, GetLatestModelErrors, ThrowOnError>({ url: '/v0/models/{name}', ...options });
+
+/**
+ * Delete a Model (soft-delete: sets deletionTimestamp)
+ */
+export const deleteModel = <ThrowOnError extends boolean = false>(options: Options<DeleteModelData, ThrowOnError>) => (options.client ?? client).delete<DeleteModelResponses, DeleteModelErrors, ThrowOnError>({ url: '/v0/models/{name}/{tag}', ...options });
+
+/**
+ * Get a Model by name and tag
+ */
+export const getModel = <ThrowOnError extends boolean = false>(options: Options<GetModelData, ThrowOnError>) => (options.client ?? client).get<GetModelResponses, GetModelErrors, ThrowOnError>({ url: '/v0/models/{name}/{tag}', ...options });
+
+/**
+ * List all tags of a Model
+ */
+export const listTagsModel = <ThrowOnError extends boolean = false>(options: Options<ListTagsModelData, ThrowOnError>) => (options.client ?? client).get<ListTagsModelResponses, ListTagsModelErrors, ThrowOnError>({ url: '/v0/models/{name}/tags', ...options });
+
+/**
  * Ping
  *
  * Simple ping endpoint
  */
 export const pingV0 = <ThrowOnError extends boolean = false>(options?: Options<PingV0Data, ThrowOnError>) => (options?.client ?? client).get<PingV0Responses, PingV0Errors, ThrowOnError>({ url: '/v0/ping', ...options });
+
+/**
+ * List Plugin (scoped by ?namespace)
+ */
+export const listPlugins = <ThrowOnError extends boolean = false>(options?: Options<ListPluginsData, ThrowOnError>) => (options?.client ?? client).get<ListPluginsResponses, ListPluginsErrors, ThrowOnError>({ url: '/v0/plugins', ...options });
+
+/**
+ * Get the latest Plugin
+ */
+export const getLatestPlugin = <ThrowOnError extends boolean = false>(options: Options<GetLatestPluginData, ThrowOnError>) => (options.client ?? client).get<GetLatestPluginResponses, GetLatestPluginErrors, ThrowOnError>({ url: '/v0/plugins/{name}', ...options });
+
+/**
+ * Delete a Plugin (soft-delete: sets deletionTimestamp)
+ */
+export const deletePlugin = <ThrowOnError extends boolean = false>(options: Options<DeletePluginData, ThrowOnError>) => (options.client ?? client).delete<DeletePluginResponses, DeletePluginErrors, ThrowOnError>({ url: '/v0/plugins/{name}/{tag}', ...options });
+
+/**
+ * Get a Plugin by name and tag
+ */
+export const getPlugin = <ThrowOnError extends boolean = false>(options: Options<GetPluginData, ThrowOnError>) => (options.client ?? client).get<GetPluginResponses, GetPluginErrors, ThrowOnError>({ url: '/v0/plugins/{name}/{tag}', ...options });
+
+/**
+ * List all tags of a Plugin
+ */
+export const listTagsPlugin = <ThrowOnError extends boolean = false>(options: Options<ListTagsPluginData, ThrowOnError>) => (options.client ?? client).get<ListTagsPluginResponses, ListTagsPluginErrors, ThrowOnError>({ url: '/v0/plugins/{name}/tags', ...options });
 
 /**
  * List Prompt (scoped by ?namespace)
@@ -180,6 +254,33 @@ export const getLatestRuntime = <ThrowOnError extends boolean = false>(options: 
  */
 export const applyRuntime = <ThrowOnError extends boolean = false>(options: Options<ApplyRuntimeData, ThrowOnError>) => (options.client ?? client).put<ApplyRuntimeResponses, ApplyRuntimeErrors, ThrowOnError>({
     url: '/v0/runtimes/{name}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List Secret (scoped by ?namespace)
+ */
+export const listSecrets = <ThrowOnError extends boolean = false>(options?: Options<ListSecretsData, ThrowOnError>) => (options?.client ?? client).get<ListSecretsResponses, ListSecretsErrors, ThrowOnError>({ url: '/v0/secrets', ...options });
+
+/**
+ * Delete a Secret (soft-delete: sets deletionTimestamp)
+ */
+export const deleteSecret = <ThrowOnError extends boolean = false>(options: Options<DeleteSecretData, ThrowOnError>) => (options.client ?? client).delete<DeleteSecretResponses, DeleteSecretErrors, ThrowOnError>({ url: '/v0/secrets/{name}', ...options });
+
+/**
+ * Get the latest Secret
+ */
+export const getLatestSecret = <ThrowOnError extends boolean = false>(options: Options<GetLatestSecretData, ThrowOnError>) => (options.client ?? client).get<GetLatestSecretResponses, GetLatestSecretErrors, ThrowOnError>({ url: '/v0/secrets/{name}', ...options });
+
+/**
+ * Apply a Secret (idempotent upsert)
+ */
+export const applySecret = <ThrowOnError extends boolean = false>(options: Options<ApplySecretData, ThrowOnError>) => (options.client ?? client).put<ApplySecretResponses, ApplySecretErrors, ThrowOnError>({
+    url: '/v0/secrets/{name}',
     ...options,
     headers: {
         'Content-Type': 'application/json',

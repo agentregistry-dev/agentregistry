@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "agentregistry.fullname" . }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "agentregistry.labels" . | nindent 4 }}
   {{- $annotations := include "agentregistry.annotations" (dict "annotations" dict "context" $) }}
@@ -23,7 +24,6 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        checksum/secret: {{ include (print $.Template.BasePath "/secrets.yaml") . | sha256sum }}
         checksum/postgresql-secret: {{ include (print $.Template.BasePath "/postgresql-secret.yaml") . | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -85,7 +85,7 @@ spec:
       topologySpreadConstraints:
         {{- toYaml .Values.topologySpreadConstraints | nindent 8 }}
       {{- end }}
-      {{- if and .Values.database.postgres.bundled.enabled (eq .Values.database.postgres.url "") }}
+      {{- if eq .Values.database.postgres.type "bundled" }}
       initContainers:
         - name: wait-for-postgres
           image: {{ include "agentregistry.postgresql.image" . }}
@@ -119,9 +119,6 @@ spec:
             - name: http
               containerPort: {{ .Values.service.targetPorts.http }}
               protocol: TCP
-            - name: grpc
-              containerPort: {{ .Values.service.targetPorts.grpc }}
-              protocol: TCP
             - name: mcp
               containerPort: {{ .Values.service.targetPorts.mcp }}
               protocol: TCP
@@ -129,15 +126,18 @@ spec:
             - configMapRef:
                 name: {{ include "agentregistry.fullname" . }}-config
           env:
-            - name: AGENT_REGISTRY_JWT_PRIVATE_KEY
+            {{- if eq .Values.database.postgres.type "external" }}
+            {{- if .Values.database.postgres.external.secretRef.name }}
+            - name: AGENT_REGISTRY_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.config.existingSecret | default (include "agentregistry.fullname" .) }}
-                  key: AGENT_REGISTRY_JWT_PRIVATE_KEY
-            {{- if .Values.database.postgres.url }}
+                  name: {{ .Values.database.postgres.external.secretRef.name }}
+                  key: {{ .Values.database.postgres.external.secretRef.key | default "AGENT_REGISTRY_DATABASE_URL" }}
+            {{- else }}
             - name: AGENT_REGISTRY_DATABASE_URL
-              value: {{ .Values.database.postgres.url | quote }}
-            {{- else if .Values.database.postgres.bundled.enabled }}
+              value: {{ .Values.database.postgres.external.url | quote }}
+            {{- end }}
+            {{- else }}
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -145,8 +145,17 @@ spec:
                   key: POSTGRES_PASSWORD
             - name: AGENT_REGISTRY_DATABASE_URL
               value: {{ printf "postgres://agentregistry:$(POSTGRES_PASSWORD)@%s:5432/agentregistry?sslmode=disable" (include "agentregistry.postgresql.fullname" .) | quote }}
-            {{- else }}
-            {{ fail "No database connection configured. Set database.postgres.url or enable database.postgres.bundled." }}
+            {{- end }}
+            - name: AGENT_REGISTRY_SECRET_STORE
+              value: {{ .Values.secretStore.type | quote }}
+            - name: AGENT_REGISTRY_SECRET_STORE_KUBERNETES_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            {{- if and (eq .Values.secretStore.type "Database") .Values.secretStore.encryptionKeySecretRef.name }}
+            - name: AGENT_REGISTRY_SECRET_STORE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretStore.encryptionKeySecretRef.name }}
+                  key: {{ .Values.secretStore.encryptionKeySecretRef.key }}
             {{- end }}
             {{- if .Values.extraEnvVars }}
             {{- tpl (toYaml .Values.extraEnvVars) . | nindent 12 }}

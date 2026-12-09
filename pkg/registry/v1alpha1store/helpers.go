@@ -33,7 +33,7 @@ type rowScanner interface {
 // Column order must match:
 //
 //	namespace, name, tag-or-empty, uid, generation, labels, annotations, spec, status,
-//	deletion_timestamp, finalizers, created_at, updated_at
+//	internal_meta, deletion_timestamp, finalizers, created_at, updated_at
 func scanRow(row rowScanner, tagged bool) (*v1alpha1.RawObject, error) {
 	var (
 		namespace         string
@@ -45,6 +45,7 @@ func scanRow(row rowScanner, tagged bool) (*v1alpha1.RawObject, error) {
 		annotationsJSON   []byte
 		specJSON          []byte
 		statusJSON        []byte
+		internalMetaJSON  []byte
 		deletionTimestamp *time.Time
 		finalizersJSON    []byte
 		createdAt         time.Time
@@ -53,7 +54,7 @@ func scanRow(row rowScanner, tagged bool) (*v1alpha1.RawObject, error) {
 
 	if err := row.Scan(
 		&namespace, &name, &tag, &uid, &generation,
-		&labelsJSON, &annotationsJSON, &specJSON, &statusJSON,
+		&labelsJSON, &annotationsJSON, &specJSON, &statusJSON, &internalMetaJSON,
 		&deletionTimestamp, &finalizersJSON,
 		&createdAt, &updatedAt,
 	); err != nil {
@@ -63,30 +64,6 @@ func scanRow(row rowScanner, tagged bool) (*v1alpha1.RawObject, error) {
 		return nil, fmt.Errorf("scan row: %w", err)
 	}
 
-	return decodeRow(
-		tagged,
-		namespace, name, tag, uid, generation,
-		labelsJSON, annotationsJSON, specJSON, statusJSON,
-		deletionTimestamp, finalizersJSON, createdAt, updatedAt,
-	)
-}
-
-// decodeRow builds a RawObject from already-scanned column values. Split
-// from scanRow so callers that scan extra trailing columns (SemanticList's
-// distance score) can reuse the deserialization without repeating its
-// logic.
-//
-// Tagged mode populates Metadata.Tag with the row's tag. Mutable-object
-// rows have no tag.
-func decodeRow(
-	tagged bool,
-	namespace, name, tag, uid string,
-	generation int64,
-	labelsJSON, annotationsJSON, specJSON, statusJSON []byte,
-	deletionTimestamp *time.Time,
-	finalizersJSON []byte,
-	createdAt, updatedAt time.Time,
-) (*v1alpha1.RawObject, error) {
 	var labels map[string]string
 	if len(labelsJSON) > 0 {
 		if err := json.Unmarshal(labelsJSON, &labels); err != nil {
@@ -117,9 +94,10 @@ func decodeRow(
 		DeletionTimestamp: deletionTimestamp,
 	}
 	raw := &v1alpha1.RawObject{
-		Metadata: meta,
-		Spec:     json.RawMessage(specJSON),
-		Status:   json.RawMessage(statusJSON),
+		Metadata:     meta,
+		Spec:         json.RawMessage(specJSON),
+		Status:       json.RawMessage(statusJSON),
+		InternalMeta: json.RawMessage(internalMetaJSON),
 	}
 	if tagged {
 		meta.Tag = tag

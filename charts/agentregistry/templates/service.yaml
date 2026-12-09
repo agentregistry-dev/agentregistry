@@ -2,6 +2,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "agentregistry.fullname" . }}
+  namespace: {{ .Release.Namespace }}
   labels:
     {{- include "agentregistry.labels" . | nindent 4 }}
   {{- $annotations := include "agentregistry.annotations" (dict "annotations" .Values.service.annotations "context" $) }}
@@ -40,13 +41,6 @@ spec:
       protocol: TCP
       {{- if and (or (eq .Values.service.type "NodePort") (eq .Values.service.type "LoadBalancer")) .Values.service.nodePorts.http }}
       nodePort: {{ .Values.service.nodePorts.http }}
-      {{- end }}
-    - name: grpc
-      port: {{ .Values.service.ports.grpc }}
-      targetPort: {{ .Values.service.targetPorts.grpc }}
-      protocol: TCP
-      {{- if and (or (eq .Values.service.type "NodePort") (eq .Values.service.type "LoadBalancer")) .Values.service.nodePorts.grpc }}
-      nodePort: {{ .Values.service.nodePorts.grpc }}
       {{- end }}
     - name: mcp
       port: {{ .Values.service.ports.mcp }}

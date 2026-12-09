@@ -33,14 +33,20 @@ internal/registry/api/ui/dist/
 # arctl specific
 .arctl/
 
+# arctl configure writes a project-local .mcp.json with the developer's
+# registry connection details; it is per-developer and should not be committed.
+.mcp.json
+
 # IDE
 .claude
 .vscode/
 .idea/
 .cursor/
+.kiro/
 *.swp
 *.swo
 *~
+*.omc
 
 # OS
 .DS_Store
@@ -56,3 +62,5 @@ charts/agentregistry/Chart.yaml
 
 _output/
 
+# Default security scan report folder (make security-scan)
+scans/

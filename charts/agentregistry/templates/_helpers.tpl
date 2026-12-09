@@ -314,14 +314,41 @@ Called from templates/validate.yaml so it fires during helm template/install.
 */}}
 {{- define "agentregistry.validateValues.errors" -}}
 {{- $errors := list }}
-{{- if and (not .Values.config.existingSecret) (eq .Values.config.jwtPrivateKey "") }}
-{{- $errors = append $errors "config.jwtPrivateKey must be set (or provide config.existingSecret containing AGENT_REGISTRY_JWT_PRIVATE_KEY)." }}
-{{- else if and (not .Values.config.existingSecret) (not (regexMatch "^[0-9a-fA-F]+$" .Values.config.jwtPrivateKey)) }}
-{{- $errors = append $errors "config.jwtPrivateKey must be a valid hex string (e.g. generated with: openssl rand -hex 32)." }}
+{{- if hasKey .Values.database.postgres "url" }}
+{{- $errors = append $errors "database.postgres.url has moved: set database.postgres.type=external and database.postgres.external.url instead." }}
 {{- end }}
-{{- if not .Values.database.postgres.bundled.enabled }}
-{{- if not .Values.database.postgres.url }}
-{{- $errors = append $errors "database.postgres.url must be set when database.postgres.bundled.enabled=false." }}
+{{- if hasKey .Values.database.postgres "secretRef" }}
+{{- $errors = append $errors "database.postgres.secretRef has moved: set database.postgres.type=external and database.postgres.external.secretRef.{name,key} instead." }}
+{{- end }}
+{{- if hasKey .Values.database.postgres.bundled "enabled" }}
+{{- $errors = append $errors "database.postgres.bundled.enabled has been removed: use database.postgres.type (bundled|external) instead." }}
+{{- end }}
+{{- $type := .Values.database.postgres.type }}
+{{- if not (has $type (list "bundled" "external")) }}
+{{- $errors = append $errors (printf "database.postgres.type must be \"bundled\" or \"external\" (got %q)." $type) }}
+{{- end }}
+{{- if eq $type "external" }}
+{{- if and .Values.database.postgres.external.url .Values.database.postgres.external.secretRef.name }}
+{{- $errors = append $errors "database.postgres.external.url and database.postgres.external.secretRef.name are mutually exclusive: set one, not both." }}
+{{- end }}
+{{- if and (not .Values.database.postgres.external.url) (not .Values.database.postgres.external.secretRef.name) }}
+{{- $errors = append $errors "database.postgres.type=external requires either database.postgres.external.url or database.postgres.external.secretRef.name to be set." }}
+{{- end }}
+{{- end }}
+{{- if eq $type "bundled" }}
+{{- if or .Values.database.postgres.external.url .Values.database.postgres.external.secretRef.name }}
+{{- $errors = append $errors "database.postgres.external.* is set but ignored because type=bundled. Set type=external to use these fields, or remove them." }}
+{{- end }}
+{{- end }}
+{{- if not (has .Values.secretStore.type (list "Kubernetes" "Database")) }}
+{{- $errors = append $errors (printf "secretStore.type must be \"Kubernetes\" or \"Database\" (got %q)." .Values.secretStore.type) }}
+{{- end }}
+{{- if eq .Values.secretStore.type "Database" }}
+{{- if not .Values.secretStore.encryptionKeySecretRef.name }}
+{{- $errors = append $errors "secretStore.encryptionKeySecretRef.name must be set when secretStore.type=Database" }}
+{{- end }}
+{{- if not .Values.secretStore.encryptionKeySecretRef.key }}
+{{- $errors = append $errors "secretStore.encryptionKeySecretRef.key must be set when secretStore.type=Database" }}
 {{- end }}
 {{- end }}
 {{- range $errors }}

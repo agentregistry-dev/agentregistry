@@ -3,8 +3,7 @@
 // intended for:
 //   - integration tests that exercise the reconciler lifecycle without
 //     needing docker-compose or a kubernetes cluster
-//   - a placeholder Type="noop" Runtime entry while local+kubernetes
-//     native ports are in progress
+//   - a placeholder Type="noop" Runtime entry in adapter test harnesses
 //   - a baseline for contributors implementing new adapters — demonstrates
 //     the expected Apply/Remove/Logs/Discover shape end-to-end
 //
@@ -64,9 +63,6 @@ func (a *Adapter) Apply(ctx context.Context, in types.ApplyInput) (*types.ApplyR
 				LastTransitionTime: now,
 			},
 		},
-		RuntimeMetadata: map[string]string{
-			"runtimes.agentregistry.solo.io/noop/applied-at": now.Format(time.RFC3339),
-		},
 	}, nil
 }
 
@@ -92,11 +88,6 @@ func (a *Adapter) Logs(ctx context.Context, in types.LogsInput) (<-chan types.Lo
 	ch := make(chan types.LogLine)
 	close(ch)
 	return ch, nil
-}
-
-// Discover reports nothing — noop has no out-of-band workloads.
-func (a *Adapter) Discover(ctx context.Context, in types.DiscoverInput) ([]types.DiscoveryResult, error) {
-	return nil, nil
 }
 
 // Compile-time assertion that Adapter satisfies DeploymentAdapter.

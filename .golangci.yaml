@@ -1,6 +1,6 @@
 version: "2"
 run:
-  go: "1.25"
+  go: "1.26"
   timeout: 10m
   allow-parallel-runners: true
 linters:
@@ -99,15 +99,13 @@ issues:
 formatters:
   enable:
     - gofmt
-    - goimports
-    # TODO: format imports later
-    # - gci
-  # settings:
-  #   gci:
-  #     sections:
-  #       - standard
-  #       - default
-  #       - localmodule
+    - gci
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
   exclusions:
     generated: strict
     paths:

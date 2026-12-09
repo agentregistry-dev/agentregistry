@@ -11,10 +11,11 @@ import (
 
 // bindings maps a Kind name to the typed Wire closure that knows how
 // to call resource.Register[T] with the concrete envelope. Populated
-// by init() below — adding a new built-in kind is one new register()
-// call. The Wire indirection is the smallest layer compatible with Go
-// generics: resource.Register[T] needs a concrete T at the call site,
-// and the typed closure is exactly that.
+// by init() below. Built-in kind metadata lives in v1alpha1.KindDescriptor;
+// this map is only the typed route-registration companion that Go generics
+// still require. The Wire indirection is the smallest layer compatible with
+// Go generics: resource.Register[T] needs a concrete T at the call site, and
+// the typed closure is exactly that.
 //
 // The generic resource.Register handles every per-kind quirk
 // internally — per-kind authz / list filtering / post-upsert /
@@ -35,7 +36,10 @@ func init() {
 	register(v1alpha1.KindAgent, func() *v1alpha1.Agent { return &v1alpha1.Agent{} })
 	register(v1alpha1.KindMCPServer, func() *v1alpha1.MCPServer { return &v1alpha1.MCPServer{} })
 	register(v1alpha1.KindSkill, func() *v1alpha1.Skill { return &v1alpha1.Skill{} })
+	register(v1alpha1.KindPlugin, func() *v1alpha1.Plugin { return &v1alpha1.Plugin{} })
 	register(v1alpha1.KindPrompt, func() *v1alpha1.Prompt { return &v1alpha1.Prompt{} })
 	register(v1alpha1.KindRuntime, func() *v1alpha1.Runtime { return &v1alpha1.Runtime{} })
+	register(v1alpha1.KindModel, func() *v1alpha1.Model { return &v1alpha1.Model{} })
 	register(v1alpha1.KindDeployment, func() *v1alpha1.Deployment { return &v1alpha1.Deployment{} })
+	register(v1alpha1.KindSecret, func() *v1alpha1.Secret { return &v1alpha1.Secret{} })
 }
