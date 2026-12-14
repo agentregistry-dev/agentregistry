@@ -15,7 +15,8 @@ import (
 
 const DefaultUserName = "user"
 
-const DefaultAgentGatewayPort = "21212"
+// DefaultMCPPort is the port the registry serves its MCP endpoint on by default.
+const DefaultMCPPort = "31313"
 
 // DefaultDockerRegistry is the registry used for local image references.
 const DefaultDockerRegistry = "localhost:5001"
