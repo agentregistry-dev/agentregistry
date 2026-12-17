@@ -9,17 +9,22 @@ export type ProductVersionState =
   | { loading: false; version: ProductVersion | null }
 
 // Module level, so every caller shares one request and the version logs once per page load.
+// A failed request is dropped, so the next mount tries again.
 let request: Promise<ProductVersion | null> | undefined
 let loaded: ProductVersion | null | undefined
 
 export function loadProductVersion() {
   request ??= getVersionV0()
-    .then(({ data }) => (data ? productVersion(data.version, data.git_commit, data.build_time) : null))
-    .catch(() => null)
-    .then((version) => {
+    .then(({ data, error }) => {
+      if (!data) throw error ?? new Error("No version data")
+      const version = productVersion(data.version, data.git_commit, data.build_time)
       loaded = version
       if (version) console.info(version.logLine)
       return version
+    })
+    .catch(() => {
+      request = undefined
+      return null
     })
   return request
 }

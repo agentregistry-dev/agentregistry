@@ -23,7 +23,8 @@ function CopyButton({ value, name }: { value: string; name: string }) {
   return (
     <button
       type="button"
-      aria-label={`Copy ${name}`}
+      // After a copy the name comes from the status text, so screen readers hear the result once.
+      aria-label={result ? undefined : `Copy ${name}`}
       data-testid={`about-copy-${name}`}
       onClick={copy}
       // Fixed width, so swapping the label never moves anything.
@@ -43,7 +44,12 @@ function CopyButton({ value, name }: { value: string; name: string }) {
       ) : (
         <Copy className="h-3.5 w-3.5" aria-hidden />
       )}
-      {result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : "Copy"}
+      <span aria-hidden={result ? true : undefined}>
+        {result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : "Copy"}
+      </span>
+      <span role="status" className="sr-only">
+        {result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : ""}
+      </span>
     </button>
   )
 }

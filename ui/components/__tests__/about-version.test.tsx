@@ -47,9 +47,11 @@ describe("AboutVersion", () => {
   it("copies the version and says so in place", async () => {
     const user = userEvent.setup()
     render(<AboutVersion state={ready("0.5.0")} />)
+    expect(screen.getByRole("status")).toBeEmptyDOMElement()
     await user.click(screen.getByRole("button", { name: "Copy version" }))
     expect(await navigator.clipboard.readText()).toBe("0.5.0")
-    expect(screen.getByRole("button", { name: "Copy version" })).toHaveTextContent("Copied")
+    expect(screen.getByTestId("about-copy-version")).toHaveAccessibleName("Copied")
+    expect(screen.getByRole("status")).toHaveTextContent(/^Copied$/)
   })
 
   it("copies the full commit on a local build", async () => {
@@ -65,7 +67,8 @@ describe("AboutVersion", () => {
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"))
     Object.defineProperty(document, "execCommand", { configurable: true, value: () => false })
     await user.click(screen.getByRole("button", { name: "Copy version" }))
-    expect(screen.getByRole("button", { name: "Copy version" })).toHaveTextContent("Copy failed")
+    expect(screen.getByTestId("about-copy-version")).toHaveAccessibleName("Copy failed")
+    expect(screen.getByRole("status")).toHaveTextContent(/^Copy failed$/)
     Reflect.deleteProperty(document, "execCommand")
   })
 
