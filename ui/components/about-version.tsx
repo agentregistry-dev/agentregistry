@@ -21,36 +21,37 @@ function CopyButton({ value, name }: { value: string; name: string }) {
   const copy = async () => setResult((await copyText(value)) ? "copied" : "failed")
 
   return (
-    <button
-      type="button"
-      // After a copy the name comes from the status text, so screen readers hear the result once.
-      aria-label={result ? undefined : `Copy ${name}`}
-      data-testid={`about-copy-${name}`}
-      onClick={copy}
-      // Fixed width, so swapping the label never moves anything.
-      className={cn(
-        "inline-flex h-7 w-[7.5rem] shrink-0 items-center justify-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-xs ring-offset-background hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-accent active:text-foreground",
-        result === "copied"
-          ? "text-emerald-700 dark:text-emerald-400"
-          : result === "failed"
-            ? "text-red-700 dark:text-red-400"
-            : "text-muted-foreground",
-      )}
-    >
-      {result === "copied" ? (
-        <Check className="h-3.5 w-3.5" aria-hidden />
-      ) : result === "failed" ? (
-        <X className="h-3.5 w-3.5" aria-hidden />
-      ) : (
-        <Copy className="h-3.5 w-3.5" aria-hidden />
-      )}
-      <span aria-hidden={result ? true : undefined}>
+    <>
+      <button
+        type="button"
+        // After a copy the name follows the visible text; the status span below announces it.
+        aria-label={result ? undefined : `Copy ${name}`}
+        data-testid={`about-copy-${name}`}
+        onClick={copy}
+        // Fixed width, so swapping the label never moves anything.
+        className={cn(
+          "inline-flex h-7 w-[7.5rem] shrink-0 items-center justify-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-xs ring-offset-background hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-accent active:text-foreground",
+          result === "copied"
+            ? "text-emerald-700 dark:text-emerald-400"
+            : result === "failed"
+              ? "text-red-700 dark:text-red-400"
+              : "text-muted-foreground",
+        )}
+      >
+        {result === "copied" ? (
+          <Check className="h-3.5 w-3.5" aria-hidden />
+        ) : result === "failed" ? (
+          <X className="h-3.5 w-3.5" aria-hidden />
+        ) : (
+          <Copy className="h-3.5 w-3.5" aria-hidden />
+        )}
         {result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : "Copy"}
-      </span>
-      <span role="status" className="sr-only">
+      </button>
+      {/* Outside the button, since a button's children are presentational. sr-only is absolute, so it adds no gap. */}
+      <span role="status" data-testid={`about-copy-${name}-status`} className="sr-only">
         {result === "copied" ? "Copied" : result === "failed" ? "Copy failed" : ""}
       </span>
-    </button>
+    </>
   )
 }
 

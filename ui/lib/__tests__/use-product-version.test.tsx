@@ -64,18 +64,18 @@ describe("useProductVersion", () => {
     expect(info).not.toHaveBeenCalled()
   })
 
-  it("retries on a later mount after a failed request", async () => {
+  it("retries on a later mount after a failed request and updates every consumer", async () => {
     getVersionV0
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce({ data: { version: "v0.5.0", git_commit: "abc", build_time: "unknown" } })
     const Probe = await loadHook()
-    const first = render(<Probe id="footer" />)
-    expect(await screen.findByText("none")).toBeInTheDocument()
-    first.unmount()
+    render(<Probe id="footer" />)
+    expect(await screen.findByText("none", { selector: "[data-testid=footer]" })).toBeInTheDocument()
 
+    // The footer stays mounted; Settings mounting later retries.
     render(<Probe id="about" />)
-    expect(screen.getByTestId("about")).toHaveTextContent("loading")
-    expect(await screen.findByText("0.5.0")).toBeInTheDocument()
+    expect(await screen.findByText("0.5.0", { selector: "[data-testid=about]" })).toBeInTheDocument()
+    expect(screen.getByTestId("footer")).toHaveTextContent("0.5.0")
     expect(getVersionV0).toHaveBeenCalledTimes(2)
     expect(info).toHaveBeenCalledTimes(1)
   })

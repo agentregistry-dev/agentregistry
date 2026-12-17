@@ -47,11 +47,15 @@ describe("AboutVersion", () => {
   it("copies the version and says so in place", async () => {
     const user = userEvent.setup()
     render(<AboutVersion state={ready("0.5.0")} />)
-    expect(screen.getByRole("status")).toBeEmptyDOMElement()
-    await user.click(screen.getByRole("button", { name: "Copy version" }))
+    const button = screen.getByTestId("about-copy-version")
+    const status = screen.getByRole("status")
+    expect(button).toHaveAccessibleName("Copy version")
+    expect(status).toBeEmptyDOMElement()
+    expect(button).not.toContainElement(status)
+    await user.click(button)
     expect(await navigator.clipboard.readText()).toBe("0.5.0")
-    expect(screen.getByTestId("about-copy-version")).toHaveAccessibleName("Copied")
-    expect(screen.getByRole("status")).toHaveTextContent(/^Copied$/)
+    expect(button).toHaveAccessibleName("Copied")
+    expect(status).toHaveTextContent(/^Copied$/)
   })
 
   it("copies the full commit on a local build", async () => {
@@ -59,6 +63,7 @@ describe("AboutVersion", () => {
     render(<AboutVersion state={ready("", COMMIT)} />)
     await user.click(screen.getByRole("button", { name: "Copy commit" }))
     expect(await navigator.clipboard.readText()).toBe(COMMIT)
+    expect(screen.getByTestId("about-copy-commit-status")).toHaveTextContent(/^Copied$/)
   })
 
   it("says when the copy fails", async () => {
