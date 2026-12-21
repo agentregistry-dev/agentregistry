@@ -4,15 +4,18 @@ import { useTheme } from "next-themes"
 import { useSyncExternalStore } from "react"
 import Image from "next/image"
 import { Github } from "lucide-react"
+import { FooterVersion } from "@/components/footer-version"
+import { useProductVersion } from "@/lib/use-product-version"
 
 export function Footer() {
   const { theme } = useTheme()
   const mounted = useSyncExternalStore(() => () => {}, () => true, () => false)
+  const version = useProductVersion()
 
   return (
     <footer className="border-t mt-auto">
-      <div className="container mx-auto px-6 py-6 flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <div className="container mx-auto px-6 py-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Image
             src={mounted && theme === "dark" ? "/logo-dark.svg" : "/logo-light.svg"}
             alt="Agent Registry"
@@ -31,7 +34,11 @@ export function Footer() {
           </a>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
+          {/* First when right-aligned and last when stacked, so the other links never move. */}
+          <div className="order-last sm:order-first">
+            <FooterVersion state={version} />
+          </div>
           <a
             href="https://github.com/agentregistry-dev/agentregistry"
             target="_blank"
