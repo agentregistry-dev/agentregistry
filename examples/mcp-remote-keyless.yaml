@@ -1,0 +1,13 @@
+apiVersion: ar.dev/v1alpha1
+kind: MCPServer
+metadata:
+  name: health-vietnam
+spec:
+  title: Health Vietnam Medical MCP
+  description: "Keyless public Streamable HTTP MCP server for medical guides, 13 clinical calculators, and open Vietnam healthcare datasets"
+  remote:
+    type: streamable-http # sse | streamable-http
+    url: https://healthvietnam.com/mcp
+    headers:
+      - name: User-Agent
+        value: arctl-client/1.0
