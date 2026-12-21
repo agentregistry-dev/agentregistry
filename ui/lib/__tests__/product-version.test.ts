@@ -58,7 +58,7 @@ describe("productVersion", () => {
   it("shows the short hash on a local build, with the full hash for the tooltip and About", () => {
     expect(productVersion("", COMMIT)).toEqual({
       value: "a1b2c3d",
-      label: `Version ${COMMIT} (local build)`,
+      label: "Version a1b2c3d (local build)",
       localBuild: true,
       tag: "",
       commit: COMMIT,

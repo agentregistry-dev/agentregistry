@@ -21,7 +21,7 @@ describe("FooterVersion", () => {
 
   it("shows the short commit on a local build, with the full commit in the tooltip", () => {
     render(<FooterVersion state={ready("v0.0.0-g85f11fb", COMMIT)} />)
-    const chip = screen.getByRole("link", { name: `Version ${COMMIT} (local build)` })
+    const chip = screen.getByRole("link", { name: "Version 85f11fb (local build)" })
     expect(chip).toHaveTextContent(/^85f11fb$/)
     focusChip()
     expect(screen.getByRole("tooltip")).toHaveTextContent(`Commit: ${COMMIT} (local)`)

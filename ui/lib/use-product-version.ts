@@ -22,6 +22,8 @@ function publish(next: ProductVersionState) {
 }
 
 export function loadProductVersion() {
+  // A retry after a failure shows loading again, not `Version unknown.`, until it settles.
+  if (!request && !snapshot.loading) publish(LOADING)
   request ??= getVersionV0()
     .then(({ data, error }) => {
       if (!data) throw error ?? new Error("No version data")

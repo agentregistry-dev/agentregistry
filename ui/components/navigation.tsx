@@ -55,9 +55,9 @@ export function Navigation() {
           </div>
 
           <div className="ml-auto flex items-center gap-1">
-            <Link href="/settings" aria-label="Settings" className={itemClass("/settings")}>
+            <Link href="/settings" className={itemClass("/settings")}>
               <Settings className="h-4 w-4 sm:hidden" aria-hidden />
-              <span className="hidden sm:inline">Settings</span>
+              <span className="sr-only sm:not-sr-only">Settings</span>
             </Link>
             {mounted && (
               <Button

@@ -2,7 +2,7 @@
 export interface ProductVersion {
   /** The chip text: the release version, or the 7-char commit on a local build. */
   value: string
-  /** The chip's accessible name: `Version <full value>`, plus "(local build)" on a local build. */
+  /** The chip's accessible name: `Version <chip text>`, plus "(local build)" on a local build. */
   label: string
   /** No release version is set, or the version marks a local build. */
   localBuild: boolean
@@ -73,7 +73,7 @@ export function productVersion(version?: string, commit?: string, builtAt?: stri
   const short = hash.slice(0, 7)
   return {
     value: short,
-    label: `Version ${hash} (local build)`,
+    label: `Version ${short} (local build)`,
     localBuild: true,
     tag: "",
     commit: hash,

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -65,16 +65,19 @@ describe("useProductVersion", () => {
   })
 
   it("retries on a later mount after a failed request and updates every consumer", async () => {
-    getVersionV0
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce({ data: { version: "v0.5.0", git_commit: "abc", build_time: "unknown" } })
+    getVersionV0.mockRejectedValueOnce(new Error("offline"))
     const Probe = await loadHook()
     render(<Probe id="footer" />)
     expect(await screen.findByText("none", { selector: "[data-testid=footer]" })).toBeInTheDocument()
 
-    // The footer stays mounted; Settings mounting later retries.
+    // The footer stays mounted; Settings mounting later retries and both show loading until it lands.
+    let resolve!: (value: unknown) => void
+    getVersionV0.mockReturnValueOnce(new Promise((done) => (resolve = done)))
     render(<Probe id="about" />)
-    expect(await screen.findByText("0.5.0", { selector: "[data-testid=about]" })).toBeInTheDocument()
+    expect(screen.getByTestId("about")).toHaveTextContent("loading")
+    expect(screen.getByTestId("footer")).toHaveTextContent("loading")
+    await act(async () => resolve({ data: { version: "v0.5.0", git_commit: "abc", build_time: "unknown" } }))
+    expect(screen.getByTestId("about")).toHaveTextContent("0.5.0")
     expect(screen.getByTestId("footer")).toHaveTextContent("0.5.0")
     expect(getVersionV0).toHaveBeenCalledTimes(2)
     expect(info).toHaveBeenCalledTimes(1)

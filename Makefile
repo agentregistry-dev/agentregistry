@@ -38,7 +38,7 @@ ifndef GIT_COMMIT
 GIT_COMMIT := $(shell git rev-parse HEAD || echo "unknown")
 endif
 ifndef VERSION
-VERSION := $(shell git describe --tags --always 2>/dev/null | grep v || echo "v0.0.0-g$$(git rev-parse --short HEAD 2>/dev/null || echo unknown)")
+VERSION := $(shell git describe --tags --always 2>/dev/null | grep v || echo "v0.0.0-g$$(echo $(GIT_COMMIT) | cut -c1-7)")
 endif
 KAGENT_VERSION ?= v0.10.1
 ifndef KAGENT_HELM_VERSION

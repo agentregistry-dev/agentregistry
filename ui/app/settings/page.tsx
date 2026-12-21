@@ -23,13 +23,21 @@ export default function SettingsPage() {
             <TabsTrigger
               value="about"
               role="tab"
+              id="settings-about-tab"
+              aria-controls="settings-about-panel"
               aria-selected={tab === "about"}
-              className="relative rounded-b-none rounded-t-md bg-transparent px-3 pb-2.5 pt-1.5 shadow-none transition-none after:absolute after:inset-x-1 after:bottom-[-1px] after:h-[2px] after:rounded-full after:bg-primary hover:bg-accent/50 active:bg-accent"
+              className="relative rounded-b-none rounded-t-md bg-transparent px-3 pb-2.5 pt-1.5 shadow-none transition-none aria-selected:after:absolute aria-selected:after:inset-x-1 aria-selected:after:bottom-[-1px] aria-selected:after:h-[2px] aria-selected:after:rounded-full aria-selected:after:bg-primary hover:bg-accent/50 active:bg-accent"
             >
               About
             </TabsTrigger>
           </TabsList>
-          <TabsContent value="about" className="mt-6">
+          <TabsContent
+            value="about"
+            role="tabpanel"
+            id="settings-about-panel"
+            aria-labelledby="settings-about-tab"
+            className="mt-6"
+          >
             <AboutVersion state={version} />
           </TabsContent>
         </Tabs>
