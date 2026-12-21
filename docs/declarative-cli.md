@@ -41,7 +41,7 @@ arctl run --watch     # rebuild and restart on file change
 arctl run --dry-run   # print the command without executing
 ```
 
-`arctl run` rejects an `mcp.yaml` with `spec.remote` and no `spec.source` — nothing to build locally. To inspect a remote MCP's tools:
+`arctl run` rejects an `mcp.yaml` with `spec.remote` and no `spec.source` — nothing to build locally. For a zero-auth Streamable HTTP manifest example (passing a custom `User-Agent` header), see [`examples/mcp-remote-keyless.yaml`](../examples/mcp-remote-keyless.yaml). To inspect a remote MCP's tools:
 
 ```bash
 npx -y @modelcontextprotocol/inspector --server-url <url>
