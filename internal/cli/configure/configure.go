@@ -49,7 +49,7 @@ The endpoint defaults to http://localhost:%s/mcp. Override the port with --port,
 or the whole URL with --url. Clients that support OAuth authenticate
 interactively; for static or direct access, pass --token-env with the name of
 the environment variable holding the MCP bearer token. Only that name is written
-into the config, never the token itself.`, configurer.GetClientName(), common.DefaultAgentGatewayPort),
+into the config, never the token itself.`, configurer.GetClientName(), common.DefaultMCPPort),
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			url := fmt.Sprintf("http://localhost:%s/mcp", configurePort)
@@ -84,8 +84,8 @@ into the config, never the token itself.`, configurer.GetClientName(), common.De
 		},
 	}
 
-	cmd.Flags().StringVar(&configureURL, "url", "", fmt.Sprintf("Custom MCP server URL (default: http://localhost:%s/mcp)", common.DefaultAgentGatewayPort))
-	cmd.Flags().StringVar(&configurePort, "port", common.DefaultAgentGatewayPort, "Port for the MCP server")
+	cmd.Flags().StringVar(&configureURL, "url", "", fmt.Sprintf("Custom MCP server URL (default: http://localhost:%s/mcp)", common.DefaultMCPPort))
+	cmd.Flags().StringVar(&configurePort, "port", common.DefaultMCPPort, "Port for the MCP server")
 	cmd.Flags().StringVar(&configureTokenEnv, "token-env", "", "Name of the environment variable holding the MCP bearer token for static/direct access (e.g. ARCTL_MCP_TOKEN); written into the config as a reference the client expands at connect time. Clients that support OAuth can authenticate interactively instead, without this flag")
 
 	return cmd

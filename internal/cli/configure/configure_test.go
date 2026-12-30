@@ -77,7 +77,7 @@ func TestConfigure(t *testing.T) {
 			configPath: ".mcp.json",
 			want: `{
 				"mcpServers": {
-					"arctl": {"type": "http", "url": "http://localhost:21212/mcp"}
+					"arctl": {"type": "http", "url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -87,7 +87,7 @@ func TestConfigure(t *testing.T) {
 			configPath: ".vscode/mcp.json",
 			want: `{
 				"servers": {
-					"arctl": {"type": "http", "url": "http://localhost:21212/mcp"}
+					"arctl": {"type": "http", "url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -97,7 +97,7 @@ func TestConfigure(t *testing.T) {
 			configPath: ".cursor/mcp.json",
 			want: `{
 				"mcpServers": {
-					"arctl": {"url": "http://localhost:21212/mcp"}
+					"arctl": {"url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -107,7 +107,7 @@ func TestConfigure(t *testing.T) {
 			configPath: ".kiro/settings/mcp.json",
 			want: `{
 				"mcpServers": {
-					"arctl": {"url": "http://localhost:21212/mcp"}
+					"arctl": {"url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -153,7 +153,7 @@ func TestConfigure(t *testing.T) {
 						"env": {"API_KEY": "value"},
 						"disabled": false
 					},
-					"arctl": {"url": "http://localhost:21212/mcp"}
+					"arctl": {"url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -177,7 +177,7 @@ func TestConfigure(t *testing.T) {
 						"headers": {"Authorization": "Bearer token"},
 						"autoApprove": ["some_tool"]
 					},
-					"arctl": {"url": "http://localhost:21212/mcp"}
+					"arctl": {"url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -207,7 +207,7 @@ func TestConfigure(t *testing.T) {
 						"command": "npx",
 						"args": ["-y", "mcp-server"]
 					},
-					"arctl": {"type": "http", "url": "http://localhost:21212/mcp"}
+					"arctl": {"type": "http", "url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -233,7 +233,7 @@ func TestConfigure(t *testing.T) {
 						"headers": {"Authorization": "Bearer ${OTHER_TOKEN}"},
 						"timeout": 30000
 					},
-					"arctl": {"type": "http", "url": "http://localhost:21212/mcp"}
+					"arctl": {"type": "http", "url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -243,12 +243,12 @@ func TestConfigure(t *testing.T) {
 			configPath: ".cursor/mcp.json",
 			seed: `{
 				"mcpServers": {
-					"ARCTL": {"url": "http://localhost:21212/mcp"}
+					"ARCTL": {"url": "http://localhost:31313/mcp"}
 				}
 			}`,
 			want: `{
 				"mcpServers": {
-					"arctl": {"url": "http://localhost:21212/mcp"}
+					"arctl": {"url": "http://localhost:31313/mcp"}
 				}
 			}`,
 		},
@@ -260,7 +260,7 @@ func TestConfigure(t *testing.T) {
 				"mcpServers": {
 					"arctl": {
 						"type": "http",
-						"url": "http://localhost:21212/mcp",
+						"url": "http://localhost:31313/mcp",
 						"headers": {"Authorization": "Bearer ${ARCTL_MCP_TOKEN}"}
 					}
 				}
@@ -273,7 +273,7 @@ func TestConfigure(t *testing.T) {
 			want: `{
 				"mcpServers": {
 					"arctl": {
-						"url": "http://localhost:21212/mcp",
+						"url": "http://localhost:31313/mcp",
 						"headers": {"Authorization": "Bearer ${env:ARCTL_MCP_TOKEN}"}
 					}
 				}
@@ -286,7 +286,7 @@ func TestConfigure(t *testing.T) {
 			want: `{
 				"mcpServers": {
 					"arctl": {
-						"url": "http://localhost:21212/mcp",
+						"url": "http://localhost:31313/mcp",
 						"headers": {"Authorization": "Bearer ${env:ARCTL_MCP_TOKEN}"}
 					}
 				}
@@ -300,7 +300,7 @@ func TestConfigure(t *testing.T) {
 				"servers": {
 					"arctl": {
 						"type": "http",
-						"url": "http://localhost:21212/mcp",
+						"url": "http://localhost:31313/mcp",
 						"headers": {"Authorization": "Bearer ${input:arctl-mcp-token}"}
 					}
 				},
@@ -331,7 +331,7 @@ func TestConfigure(t *testing.T) {
 					"other-server": {"type": "http", "url": "https://other.example.com/mcp"},
 					"arctl": {
 						"type": "http",
-						"url": "http://localhost:21212/mcp",
+						"url": "http://localhost:31313/mcp",
 						"headers": {"Authorization": "Bearer ${input:arctl-mcp-token}"}
 					}
 				}
@@ -346,7 +346,7 @@ func TestConfigure(t *testing.T) {
 				"servers": {
 					"arctl": {
 						"type": "http",
-						"url": "http://localhost:21212/mcp",
+						"url": "http://localhost:31313/mcp",
 						"headers": {"Authorization": "Bearer ${input:arctl-mcp-token}"}
 					}
 				},
