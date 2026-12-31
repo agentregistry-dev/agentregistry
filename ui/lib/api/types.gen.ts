@@ -12,9 +12,16 @@ export type Agent = {
     status?: Status;
 };
 
+export type AgentEndpoint = {
+    path?: string;
+    port?: number;
+    protocol: 'A2A' | 'HTTP' | 'OpenAIResponses' | 'AGUI';
+};
+
 export type AgentSource = {
+    endpoints?: Array<AgentEndpoint> | null;
     image?: string;
-    protocol?: 'A2A' | 'HTTP' | 'OpenAIResponses';
+    protocol?: 'A2A' | 'HTTP' | 'OpenAIResponses' | 'AGUI';
 };
 
 export type AgentSpec = {
@@ -82,6 +89,11 @@ export type Deployment = {
     status?: DeploymentStatus;
 };
 
+export type DeploymentEndpoint = {
+    protocol: 'A2A' | 'HTTP' | 'OpenAIResponses' | 'AGUI';
+    url: string;
+};
+
 export type DeploymentHarness = {
     permissionMode?: string;
     type: string;
@@ -94,6 +106,7 @@ export type DeploymentRef = {
 
 export type DeploymentRuntimeStatus = {
     endpoint?: string;
+    endpoints?: Array<DeploymentEndpoint> | null;
     id?: string;
     name?: string;
     resourceId?: string;

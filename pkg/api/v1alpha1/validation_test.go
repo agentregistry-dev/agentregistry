@@ -128,6 +128,8 @@ func TestAgentValidate_Protocol(t *testing.T) {
 		{name: "A2A", protocol: new(AgentProtocolA2A)},
 		{name: "HTTP", protocol: new(AgentProtocolHTTP)},
 		{name: "OpenAI Responses", protocol: new(AgentProtocolOpenAIResponses)},
+		{name: "AG-UI", protocol: new(AgentProtocolAGUI)},
+		{name: "reject hyphenated AG-UI", protocol: new(AgentProtocol("AG-UI")), wantErr: true},
 		{name: "reject empty", protocol: new(AgentProtocol("")), wantErr: true},
 		{name: "reject lowercase", protocol: new(AgentProtocol("http")), wantErr: true},
 		{name: "reject unknown", protocol: new(AgentProtocol("GRPC")), wantErr: true},
@@ -148,6 +150,203 @@ func TestAgentValidate_Protocol(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestAgentValidate_Endpoints(t *testing.T) {
+	a2a := AgentProtocolA2A
+	agui := AgentProtocolAGUI
+	tests := []struct {
+		name      string
+		protocol  *AgentProtocol
+		endpoints []AgentEndpoint
+		wantField string
+	}{
+		{name: "legacy protocol only", protocol: &a2a},
+		{
+			name:     "A2A and AG-UI with primary protocol",
+			protocol: &a2a,
+			endpoints: []AgentEndpoint{
+				{Protocol: AgentProtocolA2A, Port: 8080},
+				{Protocol: AgentProtocolAGUI, Port: 8080, Path: "/agui"},
+			},
+		},
+		{
+			name:      "endpoints without protocol",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "/"}},
+		},
+		{
+			name:      "protocol missing from endpoints",
+			protocol:  &agui,
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolA2A}},
+			wantField: "spec.source.protocol",
+		},
+		{
+			name:      "invalid protocol with endpoints",
+			protocol:  new(AgentProtocol("GRPC")),
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolA2A}},
+			wantField: "spec.source.protocol",
+		},
+		{
+			name:      "endpoint protocol required",
+			endpoints: []AgentEndpoint{{Path: "/agui"}},
+			wantField: "spec.source.endpoints[0].protocol",
+		},
+		{
+			name:      "endpoint protocol unknown",
+			endpoints: []AgentEndpoint{{Protocol: "AG-UI"}},
+			wantField: "spec.source.endpoints[0].protocol",
+		},
+		{
+			name:      "duplicate protocol",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI}, {Protocol: AgentProtocolAGUI, Path: "/v2"}},
+			wantField: "spec.source.endpoints[1].protocol",
+		},
+		{
+			name:      "relative path",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "agui"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "path with query",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "/agui?token=x"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "path with fragment",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "/agui#x"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "path with whitespace",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "/ agui"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "path with host",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolAGUI, Path: "//evil.example/agui"}},
+			wantField: "spec.source.endpoints[0].path",
+		},
+		{
+			name:      "same default route",
+			endpoints: []AgentEndpoint{{Protocol: AgentProtocolA2A}, {Protocol: AgentProtocolAGUI}},
+			wantField: "spec.source.endpoints[1].path",
+		},
+		{
+			name: "same explicit route",
+			endpoints: []AgentEndpoint{
+				{Protocol: AgentProtocolA2A, Port: 8080, Path: "/"},
+				{Protocol: AgentProtocolAGUI, Port: 8080},
+			},
+			wantField: "spec.source.endpoints[1].path",
+		},
+		{
+			name: "same path on different ports",
+			endpoints: []AgentEndpoint{
+				{Protocol: AgentProtocolA2A, Port: 8080},
+				{Protocol: AgentProtocolAGUI, Port: 9000},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			agent := &Agent{
+				Metadata: ObjectMeta{Namespace: "default", Name: "endpoints-agent"},
+				Spec:     AgentSpec{Source: &AgentSource{Protocol: tt.protocol, Endpoints: tt.endpoints}},
+			}
+			err := agent.Validate()
+			if tt.wantField != "" {
+				require.Error(t, err)
+				require.Contains(t, failedFields(t, err), tt.wantField)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestAgentValidate_DefaultsProtocolFromEndpoints(t *testing.T) {
+	agent := &Agent{
+		Metadata: ObjectMeta{Namespace: "default", Name: "agui-agent"},
+		Spec: AgentSpec{Source: &AgentSource{Endpoints: []AgentEndpoint{
+			{Protocol: AgentProtocolAGUI, Path: "/agui"},
+			{Protocol: AgentProtocolA2A},
+		}}},
+	}
+	require.NoError(t, agent.Validate())
+	require.NotNil(t, agent.Spec.Source.Protocol)
+	require.Equal(t, AgentProtocolAGUI, *agent.Spec.Source.Protocol)
+
+	legacy := &Agent{
+		Metadata: ObjectMeta{Namespace: "default", Name: "legacy-agent"},
+		Spec:     AgentSpec{Source: &AgentSource{Image: "ghcr.io/acme/agent:1.0.0"}},
+	}
+	require.NoError(t, legacy.Validate())
+	require.Nil(t, legacy.Spec.Source.Protocol, "agents without endpoints keep an omitted protocol")
+}
+
+func TestAgentSource_EffectiveEndpoints(t *testing.T) {
+	a2a := AgentProtocolA2A
+	agui := AgentProtocolAGUI
+	tests := []struct {
+		name        string
+		source      *AgentSource
+		wantPrimary AgentProtocol
+		want        []AgentEndpoint
+	}{
+		{
+			name:        "nil source defaults to A2A",
+			wantPrimary: AgentProtocolA2A,
+			want:        []AgentEndpoint{{Protocol: AgentProtocolA2A}},
+		},
+		{
+			name:        "omitted protocol defaults to A2A",
+			source:      &AgentSource{Image: "ghcr.io/acme/agent:1.0.0"},
+			wantPrimary: AgentProtocolA2A,
+			want:        []AgentEndpoint{{Protocol: AgentProtocolA2A}},
+		},
+		{
+			name:        "legacy protocol",
+			source:      &AgentSource{Protocol: &agui},
+			wantPrimary: AgentProtocolAGUI,
+			want:        []AgentEndpoint{{Protocol: AgentProtocolAGUI}},
+		},
+		{
+			name: "first endpoint is primary",
+			source: &AgentSource{Endpoints: []AgentEndpoint{
+				{Protocol: AgentProtocolAGUI, Path: "/agui"},
+				{Protocol: AgentProtocolA2A},
+			}},
+			wantPrimary: AgentProtocolAGUI,
+			want: []AgentEndpoint{
+				{Protocol: AgentProtocolAGUI, Path: "/agui"},
+				{Protocol: AgentProtocolA2A},
+			},
+		},
+		{
+			name: "protocol wins over endpoint order",
+			source: &AgentSource{Protocol: &a2a, Endpoints: []AgentEndpoint{
+				{Protocol: AgentProtocolAGUI, Path: "/agui"},
+				{Protocol: AgentProtocolA2A},
+			}},
+			wantPrimary: AgentProtocolA2A,
+			want: []AgentEndpoint{
+				{Protocol: AgentProtocolAGUI, Path: "/agui"},
+				{Protocol: AgentProtocolA2A},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.wantPrimary, tt.source.PrimaryProtocol())
+			require.Equal(t, tt.want, tt.source.EffectiveEndpoints())
+		})
+	}
+
+	source := &AgentSource{Endpoints: []AgentEndpoint{{Protocol: AgentProtocolA2A}}}
+	source.EffectiveEndpoints()[0].Path = "/changed"
+	require.Empty(t, source.Endpoints[0].Path, "EffectiveEndpoints must return a copy")
 }
 
 func TestAgentValidate_AccumulatesErrors(t *testing.T) {

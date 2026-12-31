@@ -25,7 +25,19 @@ type DeploymentRuntimeStatus struct {
 	ID         string `json:"id,omitempty" yaml:"id,omitempty"`
 	Name       string `json:"name,omitempty" yaml:"name,omitempty"`
 	ResourceID string `json:"resourceId,omitempty" yaml:"resourceId,omitempty"`
-	Endpoint   string `json:"endpoint,omitempty" yaml:"endpoint,omitempty"`
+	// Endpoint is the primary URL of the deployed workload.
+	Endpoint string `json:"endpoint,omitempty" yaml:"endpoint,omitempty"`
+	// Endpoints lists the URL of each protocol served by a deployed Agent,
+	// for runtimes able to report them. Endpoint is kept for existing
+	// clients and holds the primary protocol's URL.
+	Endpoints []DeploymentEndpoint `json:"endpoints,omitempty" yaml:"endpoints,omitempty"`
+}
+
+// DeploymentEndpoint is the reachable URL of one protocol served by a
+// deployed workload.
+type DeploymentEndpoint struct {
+	Protocol AgentProtocol `json:"protocol" yaml:"protocol" enum:"A2A,HTTP,OpenAIResponses,AGUI"`
+	URL      string        `json:"url" yaml:"url"`
 }
 
 func init() {
